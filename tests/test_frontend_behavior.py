@@ -9145,3 +9145,83 @@ def test_prize_checker_names_the_play_for_pasted_digit_tickets(
 
     play_cell = browser_page.locator(".check-detail tbody tr td").nth(1)
     assert play_cell.inner_text() == "直选"
+
+
+def _run_backtest(page, live_server_url, window="5", per_issue_count=None):
+    page.goto(f"{live_server_url}/analysis.html?game=ssq&view=strategy")
+    page.wait_for_selector("#strategyForm")
+    page.wait_for_function("() => !document.querySelector('#backtestButton').disabled")
+    page.fill('#strategyForm input[name="window"]', window)
+    if per_issue_count is not None:
+        page.fill('#strategyForm input[name="per_issue_count"]', per_issue_count)
+    page.click("#backtestButton")
+    page.wait_for_selector(".strategy-profit")
+
+
+def test_strategy_backtest_shows_the_profit_account_and_equity_curve(
+    live_server_url, browser_page
+):
+    _run_backtest(browser_page, live_server_url)
+
+    profit = browser_page.locator(".strategy-profit").inner_text()
+    for label in ("总投入", "总回收", "净盈亏", "回报率", "最大回撤", "最长连挂"):
+        assert label in profit
+    assert "本策略" in profit and "随机基准" in profit
+
+    points = browser_page.locator(".equity-svg .equity-line").get_attribute("points")
+    assert points and len(points.split(" ")) >= 2
+
+    headers = browser_page.locator(".strategy-detail th").all_inner_texts()
+    assert "奖级" in headers
+    assert "回收" in headers
+
+
+def test_strategy_backtest_sends_the_requested_per_issue_count(
+    live_server_url, browser_page
+):
+    bodies = []
+    browser_page.on(
+        "request",
+        lambda request: bodies.append(request.post_data)
+        if request.method == "POST" and "/backtest" in request.url
+        else None,
+    )
+
+    _run_backtest(browser_page, live_server_url, per_issue_count="5")
+
+    assert bodies
+    assert json.loads(bodies[-1])["per_issue_count"] == 5
+
+
+def test_strategy_backtest_lists_the_prize_grade_histogram(live_server_url, browser_page):
+    _run_backtest(browser_page, live_server_url)
+
+    histogram = browser_page.locator(".strategy-grade-histogram")
+    assert histogram.count() == 1
+    text = histogram.inner_text()
+    assert text.strip()
+
+
+def test_strategy_backtest_marks_a_losing_net_in_the_alert_colour(
+    live_server_url, browser_page
+):
+    _run_backtest(browser_page, live_server_url)
+
+    net_cells = browser_page.locator(".strategy-profit [data-profit-row='net'] b")
+    values = net_cells.all_inner_texts()
+    assert values
+    for index, value in enumerate(values):
+        negative = value.strip().startswith("-")
+        has_class = "pnl-negative" in (net_cells.nth(index).get_attribute("class") or "")
+        assert negative == has_class
+
+
+def test_digit_game_backtest_shows_the_direct_play_note(live_server_url, browser_page):
+    browser_page.goto(f"{live_server_url}/analysis.html?game=3d&view=strategy")
+    browser_page.wait_for_selector("#strategyForm")
+    browser_page.wait_for_function("() => !document.querySelector('#backtestButton').disabled")
+    browser_page.fill('#strategyForm input[name="window"]', "5")
+    browser_page.click("#backtestButton")
+    browser_page.wait_for_selector(".strategy-profit")
+
+    assert "3d/pl3 按直选口径回测" in browser_page.locator(".strategy-settle-note").inner_text()

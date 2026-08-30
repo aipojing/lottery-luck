@@ -31,7 +31,7 @@
     "ac_min", "ac_max", "min_omission",
   ]);
   const TAIL_CONDITION_FIELDS = new Set(["tail_exclude", "tail_include"]);
-  const NON_CONDITION_FORM_KEYS = ["candidate_count", "window"];
+  const NON_CONDITION_FORM_KEYS = ["candidate_count", "window", "per_issue_count"];
   const HANDOFF_KEY = "lottery_research_handoff_v1";
   const IDLE_STATUS = "历史统计不代表未来概率。";
   const MAX_SAVED_STRATEGIES = 20;
@@ -218,6 +218,7 @@
       preset: state.preset,
       candidate_count: Number(raw.candidate_count) || 8,
       window: Number(raw.window) || 100,
+      per_issue_count: Number(raw.per_issue_count) || 1,
       conditions: normalizedConditions(state.game),
     };
   }
@@ -296,8 +297,179 @@
     container.append(list, baselineBlock(payload.baseline?.candidates || []));
   }
 
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const EQUITY_WIDTH = 600;
+  const EQUITY_TOP = 8;
+  const EQUITY_BOTTOM = 112;
+  // 行序照任务卡：总投入 / 总回收 / 净盈亏 / 回报率 / 最大回撤 / 最长连挂
+  const PROFIT_ROWS = [
+    ["total_cost", "总投入", "money"],
+    ["total_return", "总回收", "money"],
+    ["net", "净盈亏", "money"],
+    ["roi", "回报率", "percent"],
+    ["max_drawdown", "最大回撤", "money"],
+    ["longest_losing_streak", "最长连挂", "issues"],
+  ];
+
+  function moneyText(value) {
+    const amount = Number(value);
+    return Number.isFinite(amount) ? `${amount.toLocaleString("zh-CN")} 元` : "--";
+  }
+
+  function percentText(value) {
+    const ratio = Number(value);
+    if (!Number.isFinite(ratio)) return "--";
+    const percent = ratio * 100;
+    return `${percent >= 0 ? "+" : "-"}${Math.abs(percent).toFixed(1)}%`;
+  }
+
+  function profitCellText(kind, value) {
+    if (kind === "money") return moneyText(value);
+    if (kind === "percent") return percentText(value);
+    return `${Number(value) || 0} 期`;
+  }
+
+  function isNegative(value) {
+    return Number(value) < 0;
+  }
+
+  function profitCell(kind, value) {
+    const cell = document.createElement("td");
+    const number = document.createElement("b");
+    number.textContent = profitCellText(kind, value);
+    if (isNegative(value)) number.className = "pnl-negative";
+    cell.append(number);
+    return cell;
+  }
+
+  function renderProfitCard(payload) {
+    const card = document.createElement("section");
+    card.className = "strategy-profit";
+    if (payload.settle_note) {
+      const note = document.createElement("p");
+      note.className = "strategy-settle-note";
+      note.textContent = payload.settle_note;
+      card.append(note);
+    }
+    const table = document.createElement("table");
+    const head = document.createElement("thead");
+    head.innerHTML = "<tr><th></th><th>本策略</th><th>随机基准</th></tr>";
+    const body = document.createElement("tbody");
+    const profit = payload.profit || {};
+    const baseline = payload.baseline_profit || {};
+    PROFIT_ROWS.forEach(([key, label, kind]) => {
+      const row = document.createElement("tr");
+      row.dataset.profitRow = key;
+      const name = document.createElement("th");
+      name.textContent = label;
+      row.append(name, profitCell(kind, profit[key]), profitCell(kind, baseline[key]));
+      body.append(row);
+    });
+    table.append(head, body);
+    card.append(table);
+    const pending = Number(profit.pending_total) || 0;
+    if (pending > 0) {
+      const note = document.createElement("p");
+      note.className = "strategy-pending";
+      note.textContent = `含 ${pending} 注浮动奖金未公布，按 0 计入`;
+      card.append(note);
+    }
+    return card;
+  }
+
+  // 净值曲线只画策略线；基准已经在摘要卡里逐行对照过了。
+  function renderEquityCurve(points) {
+    const values = points.map((point) => Number(point.net));
+    const lowest = Math.min(...values);
+    const highest = Math.max(...values);
+    const span = highest - lowest || 1;
+    const toY = (value) => EQUITY_BOTTOM - ((value - lowest) / span) * (EQUITY_BOTTOM - EQUITY_TOP);
+    const toX = (index) => (points.length === 1 ? 0 : (index / (points.length - 1)) * EQUITY_WIDTH);
+
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${EQUITY_WIDTH} 120`);
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("class", "equity-svg");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "累计盈亏曲线");
+
+    if (lowest <= 0 && highest >= 0) {
+      const zero = document.createElementNS(SVG_NS, "line");
+      zero.setAttribute("class", "equity-zero");
+      zero.setAttribute("x1", "0");
+      zero.setAttribute("x2", String(EQUITY_WIDTH));
+      zero.setAttribute("y1", toY(0).toFixed(1));
+      zero.setAttribute("y2", toY(0).toFixed(1));
+      zero.setAttribute("stroke-dasharray", "4 4");
+      svg.append(zero);
+    }
+
+    const line = document.createElementNS(SVG_NS, "polyline");
+    line.setAttribute("class", "equity-line");
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke-width", "2");
+    line.setAttribute(
+      "points",
+      points.map((point, index) => `${toX(index).toFixed(1)},${toY(Number(point.net)).toFixed(1)}`).join(" "),
+    );
+    svg.append(line);
+    return svg;
+  }
+
+  function renderGradeHistogram(histogram) {
+    const list = document.createElement("div");
+    list.className = "strategy-distribution strategy-grade-histogram";
+    const entries = Object.entries(histogram || {});
+    if (!entries.length) {
+      const empty = document.createElement("span");
+      empty.textContent = "本次回测未命中任何奖级";
+      list.append(empty);
+      return list;
+    }
+    entries.forEach(([name, count]) => {
+      const chip = document.createElement("span");
+      chip.textContent = `${name} ×${count}`;
+      list.append(chip);
+    });
+    return list;
+  }
+
+  function renderBacktestDetail(rows) {
+    const scroll = document.createElement("div");
+    scroll.className = "strategy-detail-scroll";
+    const table = document.createElement("table");
+    table.className = "strategy-detail";
+    const head = document.createElement("thead");
+    head.innerHTML =
+      "<tr><th>期号</th><th>策略号码</th><th>随机号码</th><th>命中</th><th>奖级</th><th>回收</th></tr>";
+    const body = document.createElement("tbody");
+    rows.slice(0, 8).forEach((row) => {
+      const line = document.createElement("tr");
+      [
+        row.issue,
+        row.candidate.main.map(padNumber).join(" "),
+        row.baseline_candidate.main.map(padNumber).join(" "),
+        String(row.main_hits),
+        row.grade_name || "未中",
+        moneyText(row.returned),
+      ].forEach((value) => {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        line.append(cell);
+      });
+      body.append(line);
+    });
+    table.append(head, body);
+    scroll.append(table);
+    return scroll;
+  }
+
   function renderBacktest(container, payload) {
     container.replaceChildren();
+    container.append(renderProfitCard(payload));
+    const curve = payload.profit?.equity_curve || [];
+    if (curve.length) container.append(renderEquityCurve(curve));
+    container.append(renderGradeHistogram(payload.profit?.grade_histogram));
     appendMetricSummary(container, [
       [payload.tested_draws, "期回测"],
       [payload.average_main_hits, "策略均值"],
@@ -310,18 +482,7 @@
       chip.textContent = `${row.hits}命中 ${row.count}期`;
       distribution.append(chip);
     });
-    const list = document.createElement("ol");
-    list.className = "candidate-list";
-    (payload.rows || []).slice(0, 8).forEach((row) => {
-      const item = document.createElement("li");
-      const title = document.createElement("b");
-      title.textContent = `${row.issue} 命中 ${row.main_hits}`;
-      const meta = document.createElement("span");
-      meta.textContent = `策略 ${row.candidate.main.map(padNumber).join(" ")} / 随机 ${row.baseline_candidate.main.map(padNumber).join(" ")}`;
-      item.append(title, meta);
-      list.append(item);
-    });
-    container.append(distribution, list);
+    container.append(distribution, renderBacktestDetail(payload.rows || []));
   }
 
   function renderCompare(container, payload) {

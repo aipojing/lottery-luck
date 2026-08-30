@@ -4345,3 +4345,99 @@ h2 {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* 回测盈亏：摘要卡、净值曲线、奖级分布与逐期明细。 */
+.strategy-profit {
+  margin: 0 0 14px;
+  border: 1px solid rgba(214, 169, 88, 0.2);
+  background: rgba(214, 169, 88, 0.05);
+  padding: 12px 14px;
+}
+
+.strategy-profit table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.strategy-profit th,
+.strategy-profit td {
+  padding: 5px 4px;
+  text-align: right;
+}
+
+.strategy-profit thead th,
+.strategy-profit tbody th {
+  color: var(--quiet);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.strategy-profit tbody th {
+  text-align: left;
+}
+
+.strategy-profit td b {
+  color: var(--gold-soft);
+  font-weight: 500;
+}
+
+.strategy-profit td b.pnl-negative {
+  color: var(--cinnabar);
+}
+
+.strategy-settle-note,
+.strategy-pending {
+  margin: 0 0 8px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+.strategy-pending {
+  margin: 8px 0 0;
+}
+
+.equity-svg {
+  display: block;
+  width: 100%;
+  height: 120px;
+  margin: 0 0 12px;
+}
+
+.equity-line {
+  stroke: var(--accent, #c9a227);
+}
+
+.equity-zero {
+  stroke: rgba(255, 255, 255, 0.25);
+}
+
+.strategy-detail-scroll {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.strategy-detail {
+  width: 100%;
+  min-width: 460px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.strategy-detail th,
+.strategy-detail td {
+  border-bottom: 1px solid rgba(214, 169, 88, 0.12);
+  padding: 7px 6px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.strategy-detail th {
+  color: var(--quiet);
+  font-weight: 500;
+}
+
+.strategy-detail td:last-child,
+.strategy-detail th:last-child {
+  text-align: right;
+}
