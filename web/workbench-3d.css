@@ -1161,3 +1161,15 @@
     animation-duration: 0.01ms !important;
   }
 }
+
+/* 最近10期每行整行跳转开奖详情：锚点不参与网格，行的视觉保持不变。 */
+.three-d-draw-list a {
+  display: contents;
+  color: inherit;
+}
+
+.three-d-draw-list a:hover,
+.three-d-draw-list a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

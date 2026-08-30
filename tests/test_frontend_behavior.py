@@ -8849,3 +8849,109 @@ def test_public_navigation_has_research_and_tools_without_strategy_entry(live_se
         assert nav.get_by_role("link", name="研究中心").count() == 1
         assert nav.get_by_role("link", name="选号工具").count() == 1
         assert nav.get_by_role("link", name="策略实验室").count() == 0
+
+
+DRAW_PAGE_DISCLAIMER = (
+    "仅供娱乐和数据分析参考，不构成投注建议。彩票开奖具有随机性，历史数据不能推断未来结果。"
+)
+
+
+def _latest_draw(page, live_server_url, game_key):
+    payload = page.request.get(f"{live_server_url}/api/draws/{game_key}?limit=1").json()
+    return payload["items"][0]
+
+
+def test_draw_detail_page_renders_the_requested_ssq_issue(live_server_url, browser_page):
+    latest = _latest_draw(browser_page, live_server_url, "ssq")
+
+    browser_page.goto(f"{live_server_url}/draw.html?game=ssq&issue={latest['issue']}")
+    browser_page.wait_for_selector("#drawGradeBody tr")
+
+    assert browser_page.locator("#drawTitle").inner_text() == f"双色球 第{latest['issue']}期"
+    assert latest["draw_date"] in browser_page.locator("#drawMeta").inner_text()
+    assert browser_page.locator("#drawNumbers .ball").count() == 7
+    assert browser_page.locator("#drawGradeBody tr").count() == 7
+
+    pool_money = browser_page.locator("#drawPoolMoney").inner_text()
+    assert "亿" in pool_money or "万" in pool_money
+
+    previous_link = browser_page.locator("#drawPrevLink")
+    assert previous_link.get_attribute("aria-disabled") is None
+    assert "issue=" in previous_link.get_attribute("href")
+    assert DRAW_PAGE_DISCLAIMER in browser_page.locator(".site-footer").inner_text()
+
+
+def test_draw_page_money_formatter_is_exposed_for_the_three_scales(
+    live_server_url, browser_page
+):
+    browser_page.goto(f"{live_server_url}/draw.html?game=ssq")
+    browser_page.wait_for_selector("#drawGradeBody tr")
+
+    assert browser_page.evaluate("() => window.formatMoney('658469423')") == "6.58亿"
+    assert browser_page.evaluate("() => window.formatMoney('41486')") == "4.15万"
+    assert browser_page.evaluate("() => window.formatMoney('')") == "—"
+    assert browser_page.evaluate("() => window.formatMoney('9999')") == "9999元"
+
+
+def test_draw_page_without_issue_falls_back_to_the_latest_and_rewrites_the_url(
+    live_server_url, browser_page
+):
+    latest = _latest_draw(browser_page, live_server_url, "ssq")
+
+    browser_page.goto(f"{live_server_url}/draw.html?game=ssq")
+    browser_page.wait_for_selector("#drawGradeBody tr")
+
+    assert browser_page.evaluate("() => window.location.search") == (
+        f"?game=ssq&issue={latest['issue']}"
+    )
+    next_link = browser_page.locator("#drawNextLink")
+    assert next_link.get_attribute("aria-disabled") == "true"
+    assert next_link.get_attribute("href") is None
+
+
+def test_draw_page_reports_an_unknown_issue_without_leaving_the_page(
+    live_server_url, browser_page
+):
+    latest = _latest_draw(browser_page, live_server_url, "ssq")
+
+    browser_page.goto(f"{live_server_url}/draw.html?game=ssq&issue={latest['issue']}")
+    browser_page.wait_for_selector("#drawGradeBody tr")
+    browser_page.fill("#drawIssueInput", "9999999")
+    browser_page.click("#drawJumpButton")
+
+    browser_page.wait_for_function(
+        "() => document.querySelector('#drawPagerNotice').textContent.includes('未找到该期')"
+    )
+    assert "未找到该期，请检查期号" in browser_page.locator("#drawPagerNotice").inner_text()
+    assert browser_page.locator("#drawTitle").inner_text() == f"双色球 第{latest['issue']}期"
+
+
+def test_draw_page_renders_three_fixed_prize_rows_for_3d(live_server_url, browser_page):
+    latest = _latest_draw(browser_page, live_server_url, "3d")
+
+    browser_page.goto(f"{live_server_url}/draw.html?game=3d&issue={latest['issue']}")
+    browser_page.wait_for_selector("#drawGradeBody tr")
+
+    rows = browser_page.locator("#drawGradeBody tr")
+    assert rows.count() == 3
+    assert "1,040 元" in rows.nth(0).inner_text()
+    assert "346 元" in rows.nth(1).inner_text()
+    assert "173 元" in rows.nth(2).inner_text()
+
+
+def test_research_recent_draws_link_to_the_draw_detail_page(live_server_url, browser_page):
+    browser_page.goto(f"{live_server_url}/analysis.html?game=ssq&view=data")
+    browser_page.wait_for_selector("#recentPanel .analysis-draw-list a")
+
+    first = browser_page.locator("#recentPanel .analysis-draw-list a").first
+    assert first.get_attribute("href").startswith("/draw.html?game=ssq&issue=")
+
+
+def test_three_d_toolbox_recent_draws_link_to_the_draw_detail_page(
+    live_server_url, browser_page
+):
+    browser_page.goto(f"{live_server_url}/analysis.html?game=3d&view=data&tool=recent")
+    browser_page.wait_for_selector("#threeDRecentDraws a")
+
+    first = browser_page.locator("#threeDRecentDraws a").first
+    assert first.get_attribute("href").startswith("/draw.html?game=3d&issue=")

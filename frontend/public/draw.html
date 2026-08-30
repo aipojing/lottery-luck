@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>开奖详情 · 数运合参</title>
+    <link rel="stylesheet" href="./styles.css?v=20260830-draw-v1" />
+  </head>
+  <body class="analysis-page result-page">
+    <main class="page-shell">
+      <header class="site-header compact">
+        <a class="brand-lockup" href="./">
+          <div>
+            <div class="brand-title">数运合参</div>
+            <div class="brand-subtitle"><span></span>开奖详情<span></span></div>
+          </div>
+        </a>
+        <div class="header-tools">
+          <div class="top-meta" aria-label="数据状态">
+            <span id="drawStatus">读取开奖数据</span>
+          </div>
+          <nav class="header-nav" aria-label="页面目录">
+            <a class="page-link" href="./">预测首页</a>
+            <a class="page-link" href="./analysis.html?game=ssq&view=data">研究中心</a>
+            <a class="page-link" href="./tools.html?game=ssq&tool=quick">选号工具</a>
+            <a class="page-link" href="./privacy.html">隐私边界</a>
+          </nav>
+        </div>
+      </header>
+
+      <section class="result-detail-shell" id="drawDetail" aria-label="开奖详情">
+        <div class="result-hero">
+          <div>
+            <p class="section-kicker">Draw Detail</p>
+            <h1 id="drawTitle">开奖详情</h1>
+            <p id="drawMeta">正在读取开奖数据。</p>
+          </div>
+        </div>
+
+        <section class="result-band" aria-label="开奖号码">
+          <div class="analysis-card-head">
+            <h2>开奖号码</h2>
+            <span>主区 / 特别号</span>
+          </div>
+          <div class="result-entry-balls" id="drawNumbers"></div>
+        </section>
+
+        <div class="result-summary-band" aria-label="关键数字">
+          <div class="detail-kv">
+            <span>奖池滚存</span>
+            <b id="drawPoolMoney">—</b>
+          </div>
+          <div class="detail-kv">
+            <span>本期销量</span>
+            <b id="drawSales">—</b>
+          </div>
+          <div class="detail-kv">
+            <span>一等奖</span>
+            <b id="drawFirstPrize">—</b>
+          </div>
+        </div>
+
+        <article class="analysis-card result-wide">
+          <div class="analysis-card-head">
+            <h2>奖级与奖金</h2>
+            <span>中奖注数 / 单注奖金</span>
+          </div>
+          <div class="draw-grade-scroll">
+            <table class="admin-table draw-grade-table">
+              <thead>
+                <tr>
+                  <th>奖级</th>
+                  <th>中奖注数</th>
+                  <th>单注奖金</th>
+                </tr>
+              </thead>
+              <tbody id="drawGradeBody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <nav class="draw-pager" aria-label="期号翻页">
+          <a class="secondary-action" id="drawPrevLink" aria-disabled="true">← 上一期</a>
+          <div class="draw-pager-jump">
+            <label class="sr-only" for="drawIssueInput">期号</label>
+            <input
+              id="drawIssueInput"
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              maxlength="12"
+              placeholder="输入期号"
+            />
+            <button class="mini-action" id="drawJumpButton" type="button">跳转</button>
+          </div>
+          <a class="secondary-action" id="drawNextLink" aria-disabled="true">下一期 →</a>
+        </nav>
+        <p class="result-feedback" id="drawPagerNotice" role="status" aria-live="polite" hidden></p>
+
+        <div class="draw-links" id="drawLinks"></div>
+      </section>
+
+      <footer class="site-footer">
+        <span>仅供娱乐和数据分析参考，不构成投注建议。彩票开奖具有随机性，历史数据不能推断未来结果。</span>
+        <a href="./privacy.html">隐私说明</a>
+      </footer>
+    </main>
+    <script src="./draw.js?v=20260830-draw-v1"></script>
+  </body>
+</html>

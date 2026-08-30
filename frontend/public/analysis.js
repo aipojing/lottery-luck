@@ -523,6 +523,20 @@ function renderAnalysisShape(payload) {
   card.append(list);
 }
 
+// The whole row links to that draw's detail page; the anchor stays out of the
+// row grid so the existing three column layout is untouched.
+function drawDetailLink(gameKey, issue, children) {
+  if (!gameKey || !issue) {
+    const plain = document.createDocumentFragment();
+    plain.append(...children);
+    return plain;
+  }
+  const link = document.createElement("a");
+  link.href = `/draw.html?game=${encodeURIComponent(gameKey)}&issue=${encodeURIComponent(issue)}`;
+  link.append(...children);
+  return link;
+}
+
 function renderAnalysisDraws(payload) {
   const card = els.recentPanel;
   card.replaceChildren();
@@ -539,7 +553,7 @@ function renderAnalysisDraws(payload) {
     numbers.textContent = `${main}${special}`;
     const tag = document.createElement("em");
     tag.textContent = (draw.tags || []).slice(0, 1).join("") || "样本";
-    item.append(issue, numbers, tag);
+    item.append(drawDetailLink(payload.game_key, draw.issue, [issue, numbers, tag]));
     list.append(item);
   });
   if (!list.children.length) {
@@ -662,8 +676,9 @@ async function loadActiveGame(options = {}) {
     els.analysisWorkbench.hidden = false;
     els.analysisWorkbench.setAttribute("aria-hidden", "false");
   }
-  await loadAnalysis();
-  await loadCalendar();
+  // Independent endpoints: fetching them in sequence made the data view wait for
+  // two round trips before either panel could paint.
+  await Promise.all([loadAnalysis(), loadCalendar()]);
 }
 
 els.gameTabs.addEventListener("click", (event) => {

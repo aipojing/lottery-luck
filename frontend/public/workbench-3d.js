@@ -388,6 +388,20 @@
     }
   }
 
+  // The whole row links to that draw's detail page; the anchor stays out of the
+  // row grid so the existing three column layout is untouched.
+  function drawDetailLink(issue, children) {
+    if (!issue) {
+      const plain = document.createDocumentFragment();
+      plain.append(...children);
+      return plain;
+    }
+    const link = document.createElement("a");
+    link.href = `/draw.html?game=${GAME_KEY}&issue=${encodeURIComponent(issue)}`;
+    link.append(...children);
+    return link;
+  }
+
   function renderRecentDraws() {
     if (!els.recentDraws) return;
     els.recentDraws.replaceChildren();
@@ -395,9 +409,11 @@
     draws.forEach((draw) => {
       const item = document.createElement("li");
       item.append(
-        createText("span", "", `${text(draw.draw_date)} ${text(draw.issue)}`),
-        createText("b", "", text(draw.number_text, digitText(draw.numbers))),
-        createText("span", "", Array.isArray(draw.numbers) ? draw.numbers.join(" ") : "--"),
+        drawDetailLink(draw.issue, [
+          createText("span", "", `${text(draw.draw_date)} ${text(draw.issue)}`),
+          createText("b", "", text(draw.number_text, digitText(draw.numbers))),
+          createText("span", "", Array.isArray(draw.numbers) ? draw.numbers.join(" ") : "--"),
+        ]),
       );
       els.recentDraws.append(item);
     });

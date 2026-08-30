@@ -4283,3 +4283,65 @@ h2 {
     font-size: 18px;
   }
 }
+
+/* 开奖详情页：奖级表、翻页条、外链。其余元素复用既有卡片与球样式。 */
+.draw-grade-scroll {
+  margin-top: 16px;
+  overflow-x: auto;
+}
+
+.draw-grade-table {
+  min-width: 360px;
+}
+
+.draw-grade-table th:not(:first-child),
+.draw-grade-table td:not(:first-child) {
+  text-align: right;
+}
+
+.draw-pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 18px;
+}
+
+.draw-pager-jump {
+  display: flex;
+  flex: 1 1 220px;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.draw-pager-jump input {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.draw-pager a[aria-disabled="true"] {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.draw-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 18px;
+}
+
+/* 近期开奖每行整行跳转开奖详情：锚点不参与网格，行的视觉保持不变。 */
+.analysis-draw-list a {
+  display: contents;
+  color: inherit;
+}
+
+.analysis-draw-list a:hover,
+.analysis-draw-list a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
