@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import Any
 
 from .draw_detail import draw_numbers, grade_display_name, normalized_grades
-from .repository import draw_detail_row, draws_page, prize_grade_rows
+from .draw_queries import draw_detail_row, draws_page, prize_grade_rows
 from .rules import GAME_RULES
 
 DIGIT_GAMES = ("3d", "pl3")
