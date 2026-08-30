@@ -278,6 +278,8 @@ def test_dlt_detail_hides_bonus_rounds_and_keeps_add_on_rows(draw_client):
     assert payload["grades"][2]["winners"] == 1205
     assert payload["details_url"] == ""
     assert payload["video_url"] == ""
+    # 体彩 content is the draw timestamp, so the field stays empty.
+    assert payload["first_prize_distribution"] is None
 
 
 def test_three_d_detail_always_shows_the_three_fixed_amounts(draw_client):

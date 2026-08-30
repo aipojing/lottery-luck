@@ -70,6 +70,19 @@ def normalized_grades(
     raise ValueError(f"unsupported game_key: {game_key}")
 
 
+def first_prize_distribution(game_key: str, content: str | None) -> str | None:
+    """Where the top prize fell, as 福彩 publishes it (`辽宁1注，四川1注，共3注。`).
+
+    Only 福彩 fills ``draws.content`` with that sentence. 体彩 stores the draw
+    timestamp in the same column, which is not a distribution at all, so those
+    games report nothing rather than a misleading string.
+    """
+    game = str(game_key or "").strip().lower()
+    if game not in CWL_GAMES:
+        return None
+    return str(content or "").strip() or None
+
+
 def grade_display_name(game_key: str, grade_key: str) -> str:
     """Human readable name of one prize grade, in 票友 wording."""
     game = str(game_key or "").strip().lower()

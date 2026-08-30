@@ -3,7 +3,11 @@ from decimal import Decimal
 
 import pytest
 
-from lottery_luck.draw_detail import grade_display_name, normalized_grades
+from lottery_luck.draw_detail import (
+    first_prize_distribution,
+    grade_display_name,
+    normalized_grades,
+)
 
 
 # Real rows of 双色球 2026067, copied from cwl_history.sqlite.
@@ -214,3 +218,22 @@ def test_normalized_grades_does_not_mutate_the_input_rows():
     normalized_grades("ssq", rows, None)
 
     assert rows == snapshot
+
+
+def test_welfare_lottery_content_is_the_first_prize_distribution():
+    content = "辽宁1注，四川1注，贵州1注，共3注。"
+
+    for game_key in ("ssq", "qlc", "kl8", "3d"):
+        assert first_prize_distribution(game_key, content) == content
+
+
+def test_sports_lottery_content_is_never_a_first_prize_distribution():
+    # 体彩 draws.content holds the draw timestamp, not where the top prize fell.
+    for game_key in ("dlt", "pl3", "pl5"):
+        assert first_prize_distribution(game_key, "2026-06-15 21:00:00 / 20") is None
+
+
+def test_blank_first_prize_distribution_becomes_none():
+    assert first_prize_distribution("ssq", "") is None
+    assert first_prize_distribution("ssq", "   ") is None
+    assert first_prize_distribution("ssq", None) is None

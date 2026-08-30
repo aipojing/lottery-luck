@@ -14,7 +14,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from .draw_detail import normalized_grades
+from .draw_detail import first_prize_distribution, normalized_grades
 from .http_cache import public_cache
 from .plan_routes import get_repository
 from .repository import LotteryRepository
@@ -68,7 +68,7 @@ def draw_detail(
         "game_key": game,
         "sales": _text(draw.get("sales")),
         "pool_money": _text(draw.get("pool_money")),
-        "first_prize_distribution": _text(draw.get("content")),
+        "first_prize_distribution": first_prize_distribution(game, draw.get("content")),
         "grades": [_serialized_grade(grade) for grade in grades],
         "prev_issue": bundle["prev_issue"],
         "next_issue": bundle["next_issue"],

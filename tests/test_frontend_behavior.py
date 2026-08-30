@@ -8955,3 +8955,14 @@ def test_three_d_toolbox_recent_draws_link_to_the_draw_detail_page(
 
     first = browser_page.locator("#threeDRecentDraws a").first
     assert first.get_attribute("href").startswith("/draw.html?game=3d&issue=")
+
+
+def test_draw_page_leaves_the_first_prize_card_empty_for_sports_lottery(
+    live_server_url, browser_page
+):
+    latest = _latest_draw(browser_page, live_server_url, "dlt")
+
+    browser_page.goto(f"{live_server_url}/draw.html?game=dlt&issue={latest['issue']}")
+    browser_page.wait_for_selector("#drawGradeBody tr")
+
+    assert browser_page.locator("#drawFirstPrize").inner_text() == "—"
