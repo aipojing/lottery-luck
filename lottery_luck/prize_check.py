@@ -141,6 +141,21 @@ def grade_for(
     return _lotto_grade(game, main, special, draw_main, draw_special)
 
 
+def entry_play_type(game_key: str, entry: dict[str, Any]) -> str | None:
+    """The play this ticket was bought as, in the request's own vocabulary.
+
+    Digit games answer ``direct``/``group3``/``group6``; 快乐8 answers ``x{N}``,
+    because every 快乐8 ticket picks its own N. The lottery games have no play to
+    choose, so they answer nothing rather than an invented label.
+    """
+    game = _require_game(game_key)
+    if game in DIGIT_GAMES:
+        return _normalize_play_type(game, entry.get("play_type"))
+    if game == "kl8":
+        return f"x{len(entry.get('main') or [])}"
+    return None
+
+
 def _lotto_grade(
     game_key: str,
     main: list[str],
@@ -374,6 +389,7 @@ def _checked_entry(
     won = settled["grade_key"] is not None
     return {
         "index": index,
+        "play_type": entry_play_type(game_key, entry),
         "grade_key": settled["grade_key"],
         "grade_name": settled["grade_name"],
         "hit_main": list(grade["hit_main"]) if won else [],

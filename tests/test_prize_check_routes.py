@@ -148,6 +148,7 @@ def test_prize_check_matches_the_contract(prize_client):
                 "amount": "3000",
                 "amount_pending": False,
                 "cost": "2",
+                "play_type": None,
             }
         ],
         "totals": {
@@ -435,3 +436,56 @@ def test_expanded_group3_pair_wins_exactly_one_of_its_two_tickets(prize_client):
         "winning_count": 1,
         "pending_count": 0,
     }
+
+
+# ===================== P0-3.1：结果回带玩法 =============================
+
+
+def test_pasted_digit_lines_report_the_play_the_server_parsed(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/3d",
+        json={"issue": "2026154", "text": "377\n123"},
+    )
+
+    assert [result["play_type"] for result in response.json()["results"]] == [
+        "direct",
+        "direct",
+    ]
+
+
+def test_pasted_kl8_line_reports_its_own_pick_count_as_the_play(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/kl8",
+        json={"issue": "2026155", "text": "01 02 03 04 05 06 08"},
+    )
+
+    assert response.json()["results"][0]["play_type"] == "x7"
+
+
+def test_basket_entries_report_their_own_play_unchanged(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/3d",
+        json={
+            "issue": "2026154",
+            "entries": [
+                {"main": [3, 3, 7], "special": [], "play_type": "group3"},
+                {"main": [3, 7, 7], "special": [], "play_type": "group6"},
+                {"main": [3, 7, 7], "special": [], "play_type": "straight"},
+            ],
+        },
+    )
+
+    assert [result["play_type"] for result in response.json()["results"]] == [
+        "group3",
+        "group6",
+        "direct",
+    ]
+
+
+def test_lottery_games_have_no_play_type(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"issue": "2026067", "text": "04 19 27 29 30 32 | 13"},
+    )
+
+    assert response.json()["results"][0]["play_type"] is None

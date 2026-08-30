@@ -846,15 +846,12 @@
     return `<section class="reduction-meta"><p>原始组合：${original} 注；缩减比例：${(ratio * 100).toFixed(1)}%。</p><h3>覆盖分布</h3><ul>${coverage || "<li>暂无覆盖数据。</li>"}</ul><p class="tool-warning">仅作组合管理，不提高中奖概率。${payload.disclaimer || ""}</p></section>`;
   }
 
-  function checkPlayLabel(gameKey, entry) {
-    // Pasted lines are parsed server side, so their play type is not echoed back;
-    // basket entries carry theirs.
-    if (!(entry?.main || []).length) return EMPTY_CELL;
-    if (gameKey === "3d" || gameKey === "pl3") {
-      return { group3: "组选3", group6: "组选6" }[entry?.play_type] || "直选";
-    }
-    if (gameKey === "kl8") return `选${(entry?.main || []).length}`;
-    return EMPTY_CELL;
+  // The server reports the play every ticket was checked as, pasted lines included.
+  function checkPlayLabel(playType) {
+    const named = { direct: "直选", group3: "组选3", group6: "组选6" }[playType];
+    if (named) return named;
+    const picked = /^x(\d+)$/.exec(String(playType || ""));
+    return picked ? `选${picked[1]}` : EMPTY_CELL;
   }
 
   function checkNumberText(gameKey, entry) {
@@ -915,7 +912,7 @@
           const won = Boolean(result.grade_key);
           return `<tr class="check-row${won ? " is-winning" : ""}">`
             + `<td>${checkNumberText(gameKey, entry)}</td>`
-            + `<td>${checkPlayLabel(gameKey, entry)}</td>`
+            + `<td>${checkPlayLabel(result.play_type)}</td>`
             + `<td>${won ? result.grade_name : "未中"}</td>`
             + `<td>${won ? checkHitText(result) : EMPTY_CELL}</td>`
             + `<td>${checkMoney(result.amount)}</td></tr>`;

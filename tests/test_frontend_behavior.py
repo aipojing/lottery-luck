@@ -9109,3 +9109,18 @@ def test_basket_entries_keep_the_add_on_flag_in_storage_and_csv(live_server_url,
     assert result["entries"][0]["add_on"] is True
     assert result["csv"].splitlines()[0] == "game_key,main,special,source,play_type,add_on"
     assert result["csv"].splitlines()[1].endswith(",true")
+
+
+def test_prize_checker_names_the_play_for_pasted_digit_tickets(
+    live_server_url, browser_page
+):
+    latest = _latest_draw(browser_page, live_server_url, "3d")
+    _open_prize_checker(browser_page, live_server_url, "3d")
+
+    browser_page.check("input[name='check_source'][value='text']")
+    browser_page.fill("textarea[name='check_text']", "".join(latest["main_numbers"]))
+    browser_page.click(".tool-submit")
+    browser_page.wait_for_selector(".check-detail tbody tr")
+
+    play_cell = browser_page.locator(".check-detail tbody tr td").nth(1)
+    assert play_cell.inner_text() == "直选"
