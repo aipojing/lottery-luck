@@ -586,6 +586,19 @@ class LotteryRepository:
                 **adjacent_issues(connection, game_key, issue),
             }
 
+    def check_entries(
+        self,
+        game_key: str,
+        issue: str | None,
+        entries: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        # Imported here, not at module scope: prize_check reads through this
+        # module's query helpers, so a top level import would be circular.
+        from .prize_check import check_entries as check_entries_against_draw
+
+        with self._connect() as connection:
+            return check_entries_against_draw(game_key, issue, entries, connection)
+
     def record_product_event(
         self,
         *,

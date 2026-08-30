@@ -45,7 +45,7 @@ from .crawler import crawl_cwl_games
 from .config import PROJECT_ROOT, env_flag, quota_enabled
 from .data_health import build_data_health_report, build_public_freshness
 from .database import remote_database_enabled
-from .draw_routes import router as draw_router
+from .draw_routes import prize_check_router, router as draw_router
 from .http_cache import public_cache
 from .personal import PersonalInput
 from .plan_routes import get_repository, router as plan_router
@@ -1006,6 +1006,7 @@ def calendar(
 
 app.include_router(plan_router)
 app.include_router(draw_router)
+app.include_router(prize_check_router)
 app.include_router(workbench_router)
 app.include_router(tool_router)
 app.include_router(surface_router)

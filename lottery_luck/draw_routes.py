@@ -1,10 +1,16 @@
-"""Read-only routes behind the draw detail page.
+"""Routes for reading draws and for checking tickets against one of them.
 
 ``GET /api/draws/{game_key}`` pages through a game's draws, newest first.
 ``GET /api/draws/{game_key}/{issue}`` returns one draw with its prize grades.
+``POST /api/prize-check/{game_key}`` grades a basket against one draw.
 
-Both are public and change at most once a day, so they carry the shared cache
-headers every other public read route uses.
+The two reads are public and change at most once a day, so they carry the shared
+cache headers every other public read route uses. The check is a POST over the
+caller's own numbers, so it is never cached.
+
+``prize_check_router`` is a second router rather than another path on the draws
+router: the URL contract puts it under ``/api/prize-check``, outside the
+``/api/draws`` prefix.
 """
 
 from __future__ import annotations
@@ -13,14 +19,17 @@ from decimal import Decimal
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from .draw_detail import draw_numbers, first_prize_distribution, normalized_grades
 from .http_cache import public_cache
 from .plan_routes import get_repository
+from .prize_check import DrawNotFoundError, check_entries
 from .repository import LotteryRepository
 from .rules import GAME_RULES
 
 router = APIRouter(prefix="/api/draws")
+prize_check_router = APIRouter(prefix="/api/prize-check")
 
 DRAW_NOT_FOUND_DETAIL = "该期开奖数据不存在"
 BEFORE_ISSUE_DETAIL = "before_issue must be an issue number"
@@ -28,8 +37,32 @@ DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 50
 MAX_ISSUE_LENGTH = 32
 
+MAX_CHECKED_ENTRIES = 500
+# 快乐8 选十是最长的一注，留一点余量给未来彩种。
+MAX_ENTRY_NUMBERS = 20
+MAX_PLAY_TYPE_LENGTH = 16
+
 PageLimit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 BeforeIssue = Annotated[str | None, Query(max_length=MAX_ISSUE_LENGTH)]
+TicketNumber = StrictInt | str
+
+
+class PrizeCheckEntry(BaseModel):
+    """One single ticket. Composite tickets are expanded before they get here."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    main: list[TicketNumber] = Field(min_length=1, max_length=MAX_ENTRY_NUMBERS)
+    special: list[TicketNumber] = Field(default_factory=list, max_length=MAX_ENTRY_NUMBERS)
+    play_type: str | None = Field(default=None, max_length=MAX_PLAY_TYPE_LENGTH)
+    add_on: StrictBool = False
+
+
+class PrizeCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    issue: str | None = Field(default=None, max_length=MAX_ISSUE_LENGTH)
+    entries: list[PrizeCheckEntry] = Field(min_length=1, max_length=MAX_CHECKED_ENTRIES)
 
 
 @router.get("/{game_key}", dependencies=[Depends(public_cache)])
@@ -121,3 +154,46 @@ def _serialized_grade(grade: dict[str, Any]) -> dict[str, Any]:
 
 def _text(value: Any) -> str:
     return "" if value is None else str(value)
+
+
+@prize_check_router.post("/{game_key}")
+def prize_check(
+    game_key: str,
+    request: PrizeCheckRequest,
+    repo: Annotated[LotteryRepository, Depends(get_repository)],
+) -> dict[str, Any]:
+    game = _require_game(game_key)
+    entries = [entry.model_dump() for entry in request.entries]
+    try:
+        report = repo.check_entries(game, request.issue, entries)
+    except DrawNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=DRAW_NOT_FOUND_DETAIL) from exc
+    except ValueError as exc:
+        # Malformed numbers are the caller's mistake, and the message names the line.
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _serialized_report(report)
+
+
+def _serialized_report(report: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **report,
+        "results": [_serialized_result(result) for result in report["results"]],
+        "totals": _serialized_totals(report["totals"]),
+    }
+
+
+def _serialized_result(result: dict[str, Any]) -> dict[str, Any]:
+    return {**result, "amount": _money(result["amount"]), "cost": _money(result["cost"])}
+
+
+def _serialized_totals(totals: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **totals,
+        "cost": _money(totals["cost"]),
+        "amount": _money(totals["amount"]),
+        "net": _money(totals["net"]),
+    }
+
+
+def _money(value: Any) -> str | None:
+    return str(value) if isinstance(value, Decimal) else None

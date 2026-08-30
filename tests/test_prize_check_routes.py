@@ -1,0 +1,264 @@
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+
+from lottery_luck.api import app, get_repository
+from lottery_luck.repository import LotteryRepository
+
+
+client = TestClient(app)
+
+SSQ_PRIZE_ROWS = [
+    ("1", "3", "10000000"),
+    ("2", "89", ""),
+    ("4", "56937", "200"),
+]
+
+
+def _seed_database(db_path):
+    connection = sqlite3.connect(db_path)
+    connection.execute(
+        """
+        CREATE TABLE draws (
+            game_key TEXT, game_name TEXT, issue TEXT, draw_date TEXT, week TEXT,
+            red_numbers TEXT, blue_number TEXT, sales TEXT, pool_money TEXT,
+            content TEXT, details_url TEXT, video_url TEXT, prizegrades_json TEXT,
+            PRIMARY KEY (game_key, issue)
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE prizegrades (
+            game_key TEXT, game_name TEXT, issue TEXT, draw_date TEXT,
+            grade_index TEXT, grade_type TEXT, type_num TEXT, type_money TEXT,
+            PRIMARY KEY (game_key, issue, grade_index)
+        )
+        """
+    )
+    for issue, draw_date, red in [
+        ("2026066", "2026-06-11", "02,03,04,05,06,07"),
+        ("2026067", "2026-06-14", "04,19,27,29,30,32"),
+    ]:
+        connection.execute(
+            """
+            INSERT INTO draws (game_key, game_name, issue, draw_date, week,
+                               red_numbers, blue_number, sales, pool_money,
+                               content, details_url, video_url, prizegrades_json)
+            VALUES ('ssq', '双色球', ?, ?, '日', ?, '13', '', '', '', '', '', '[]')
+            """,
+            (issue, draw_date, red),
+        )
+    for grade_index, type_num, type_money in SSQ_PRIZE_ROWS:
+        connection.execute(
+            """
+            INSERT INTO prizegrades (game_key, game_name, issue, draw_date,
+                                     grade_index, grade_type, type_num, type_money)
+            VALUES ('ssq', '双色球', '2026067', '2026-06-14', ?, ?, ?, ?)
+            """,
+            (grade_index, grade_index, type_num, type_money),
+        )
+    connection.execute(
+        """
+        INSERT INTO draws (game_key, game_name, issue, draw_date, week,
+                           red_numbers, blue_number, sales, pool_money,
+                           content, details_url, video_url, prizegrades_json)
+        VALUES ('dlt', '大乐透', '26066', '2026-06-15', '', '01,02,03,04,05', '06,07',
+                '', '', '', '', '',
+                '[{"prizeLevel": "一等奖", "stakeCount": "2", "stakeAmountFormat": "10000000"},
+                  {"prizeLevel": "一等奖(追加)", "stakeCount": "1", "stakeAmountFormat": "8000000"}]')
+        """
+    )
+    connection.commit()
+    connection.close()
+
+
+@pytest.fixture()
+def prize_client(tmp_path):
+    db_path = tmp_path / "prize-check-routes.sqlite"
+    _seed_database(db_path)
+    app.dependency_overrides[get_repository] = lambda: LotteryRepository(db_path)
+    try:
+        yield client
+    finally:
+        app.dependency_overrides.clear()
+
+
+def _entry(main, special=(), **extra):
+    return {"main": list(main), "special": list(special), **extra}
+
+
+def test_prize_check_matches_the_contract(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={
+            "issue": "2026067",
+            "entries": [_entry(["04", "19", "27", "29", "30", "33"], ["13"])],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "game_key": "ssq",
+        "issue": "2026067",
+        "draw": {
+            "main_numbers": ["04", "19", "27", "29", "30", "32"],
+            "special_numbers": ["13"],
+            "draw_date": "2026-06-14",
+        },
+        "results": [
+            {
+                "index": 0,
+                "grade_key": "3",
+                "grade_name": "三等奖",
+                "hit_main": ["04", "19", "27", "29", "30"],
+                "hit_special": ["13"],
+                "amount": "3000",
+                "amount_pending": False,
+                "cost": "2",
+            }
+        ],
+        "totals": {
+            "cost": "2",
+            "amount": "3000",
+            "net": "2998",
+            "winning_count": 1,
+            "pending_count": 0,
+        },
+    }
+
+
+def test_prize_check_reports_a_losing_entry_with_nulls(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"issue": "2026067", "entries": [_entry(["01", "02", "03", "05", "06", "07"], ["01"])]},
+    )
+
+    result = response.json()["results"][0]
+    assert result["grade_key"] is None
+    assert result["grade_name"] is None
+    assert result["amount"] is None
+    assert result["hit_main"] == []
+    assert result["cost"] == "2"
+
+
+def test_prize_check_without_an_issue_uses_the_latest_draw(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"entries": [_entry(["04", "19", "27", "29", "30", "32"], ["13"])]},
+    )
+
+    body = response.json()
+    assert body["issue"] == "2026067"
+    assert body["results"][0]["amount"] == "10000000"
+
+
+def test_prize_check_accepts_a_null_issue(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"issue": None, "entries": [_entry(["04", "19", "27", "29", "30", "32"], ["13"])]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["issue"] == "2026067"
+
+
+def test_prize_check_marks_a_floating_grade_as_pending(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"issue": "2026067", "entries": [_entry(["04", "19", "27", "29", "30", "32"], ["01"])]},
+    )
+
+    body = response.json()
+    assert body["results"][0]["amount_pending"] is True
+    assert body["results"][0]["amount"] is None
+    assert body["totals"]["pending_count"] == 1
+    assert body["totals"]["amount"] == "0"
+
+
+def test_prize_check_sums_the_dlt_add_on_rows(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/dlt",
+        json={
+            "entries": [_entry(["01", "02", "03", "04", "05"], ["06", "07"], add_on=True)],
+        },
+    )
+
+    body = response.json()
+    assert body["results"][0]["amount"] == "18000000"
+    assert body["results"][0]["cost"] == "3"
+    assert body["totals"]["net"] == "17999997"
+
+
+def test_prize_check_accepts_integer_numbers(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"issue": "2026067", "entries": [{"main": [4, 19, 27, 29, 30, 32], "special": [13]}]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["results"][0]["grade_key"] == "1"
+
+
+def test_prize_check_rejects_an_unknown_issue(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"issue": "2026999", "entries": [_entry(["04", "19", "27", "29", "30", "32"], ["13"])]},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "该期开奖数据不存在"}
+
+
+def test_prize_check_rejects_an_unknown_game(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/lotto",
+        json={"entries": [_entry(["04", "19", "27", "29", "30", "32"], ["13"])]},
+    )
+
+    assert response.status_code == 404
+    assert "lotto" in response.json()["detail"]
+
+
+def test_prize_check_rejects_an_empty_basket(prize_client):
+    response = prize_client.post("/api/prize-check/ssq", json={"entries": []})
+
+    assert response.status_code == 422
+
+
+def test_prize_check_rejects_more_than_five_hundred_entries(prize_client):
+    entry = _entry(["04", "19", "27", "29", "30", "32"], ["13"])
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"entries": [entry] * 501},
+    )
+
+    assert response.status_code == 422
+
+
+def test_prize_check_names_the_offending_line_for_malformed_numbers(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={
+            "issue": "2026067",
+            "entries": [
+                _entry(["04", "19", "27", "29", "30", "32"], ["13"]),
+                _entry(["04", "19", "27", "29", "30"], ["13"]),
+            ],
+        },
+    )
+
+    assert response.status_code == 422
+    assert "第2注" in response.json()["detail"]
+
+
+def test_prize_check_accepts_five_hundred_entries(prize_client):
+    entry = _entry(["04", "19", "27", "29", "30", "32"], ["13"])
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"issue": "2026067", "entries": [entry] * 500},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["totals"]["winning_count"] == 500
