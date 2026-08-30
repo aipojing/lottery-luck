@@ -27,6 +27,7 @@ ALLOWED_EVENT_NAMES = [
 ]
 
 TOOL_KEYS = [
+    "check",
     "trend",
     "omission",
     "frequency",
@@ -790,3 +791,29 @@ def test_count_properties_are_bounded_by_the_named_count_limits(connection, coun
                 event_name="tool_result_generated",
                 properties={"game_key": "3d", "tool_key": "reduction", count_key: value},
             )
+
+
+def test_tool_event_accepts_the_prize_checker(connection):
+    event = record_event(
+        connection,
+        client_id="client-a",
+        event_name="tool_result_generated",
+        properties={"game_key": "ssq", "tool_key": "check", "result_count": 5},
+    )
+
+    assert event["properties"] == {
+        "game_key": "ssq",
+        "tool_key": "check",
+        "result_count": 5,
+    }
+
+
+@pytest.mark.parametrize("tool_key", ["checker", "prize_check", "check ", "CHECK"])
+def test_tool_event_still_rejects_lookalike_tool_keys(connection, tool_key):
+    with pytest.raises(ValueError):
+        record_event(
+            connection,
+            client_id="client-a",
+            event_name="tool_opened",
+            properties={"game_key": "ssq", "tool_key": tool_key},
+        )

@@ -20,7 +20,7 @@
   - 策略验证：策略预设、自定义规则、历史回测、多策略对比、本地保存/载入策略。
 - 福彩3D数据工具：走势图、遗漏统计、出次统计、冷热码、号码查询、号码属性、最近开奖 7 个观察工具，均可深链接。
 - 开奖详情页：每期号码、奖池滚存、当期销量、各奖级注数与单注奖金、一等奖地区分布，支持翻页与期号查询（/draw.html）。
-- 选号工具（唯一的号码生成与执行入口）：快速选号、锁号排除、复式、胆拖/组选包号、条件选号、预算缩水、号码整理、统一号码篮与 CSV 导出。
+- 选号工具（唯一的号码生成与执行入口）：快速选号、锁号排除、复式、胆拖/组选包号、条件选号、预算缩水、号码整理、中奖核对、统一号码篮与 CSV 导出。
 - 后台：数据健康、任务队列、爬虫补采、玄学权重。
 - 历史商业化代码已休眠：生产前端不展示支付、会员、次数包或额度行为，也不调用额度接口。
 - 隐私边界：`/privacy.html` 说明第三方 AI 数据最小化、浏览器本地历史和保存方案处理。
@@ -158,7 +158,7 @@ TURSO_DATABASE_URL='libsql://...' TURSO_AUTH_TOKEN='...' \
 
 第三方 AI 不直接接收原始姓名、精确出生日期、出生时辰地支、出生地或当前城市。浏览器本地历史可能保存精简摘要，可在首页清空；“最近填写”会在成功起盘后保存原始表单资料，但不会自动回填，只有用户点击记录时才带入表单，并支持逐条删除。首页财运历史只写入当前浏览器的 Local Storage，不会上传为云端财运记录或云端资料；清理站点数据也会移除这些本机记录。福彩3D工具箱的结构化方案使用独立方案接口，方案详情页提供删除能力。
 
-`product_events` 只接受事件名和属性白名单。允许事件名为 `prediction_completed`、`plan_saved`、`workbench_opened`、`plan_edited`、`review_viewed`、`plan_carried_forward`、`tool_opened`、`tool_result_generated`；允许属性为 `game_key`、`source_type`、`mode`、`window`、`entry_count`、`candidate_count`、`freshness_status`、`review_status`、`tool_key`、`result_count`。`tool_key` 只接受 8 个工具的固定枚举，`result_count` 只接受整数条数。事件不会采集姓名、生日、出生地、当前城市、原始号码（含查询号码）、方案标题、自由文本或 `plan_id`。事件保留 90 天且总量最多 10 万条；事件和方案写入均按客户端与网络来源双重限流，网络来源只保存不可逆摘要。
+`product_events` 只接受事件名和属性白名单。允许事件名为 `prediction_completed`、`plan_saved`、`workbench_opened`、`plan_edited`、`review_viewed`、`plan_carried_forward`、`tool_opened`、`tool_result_generated`；允许属性为 `game_key`、`source_type`、`mode`、`window`、`entry_count`、`candidate_count`、`freshness_status`、`review_status`、`tool_key`、`result_count`。`tool_key` 只接受 9 个工具的固定枚举，`result_count` 只接受整数条数。事件不会采集姓名、生日、出生地、当前城市、原始号码（含查询号码）、方案标题、自由文本或 `plan_id`。事件保留 90 天且总量最多 10 万条；事件和方案写入均按客户端与网络来源双重限流，网络来源只保存不可逆摘要。
 
 ## 常用命令
 

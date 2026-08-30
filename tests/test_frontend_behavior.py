@@ -8329,7 +8329,7 @@ def test_number_tools_page_exposes_all_cards_and_top_level_navigation(live_serve
     page = browser_page
     page.goto(f"{live_server_url}/tools.html?game=ssq&tool=quick")
     page.wait_for_selector("[data-tool-card]")
-    assert page.locator("[data-tool-card]").count() == 7
+    assert page.locator("[data-tool-card]").count() == 8
     assert page.locator("[data-game-key]").count() == 5
     assert page.locator('[data-tool-card="quick"]').get_attribute("aria-current") == "true"
     assert page.locator('a[href="./tools.html?game=ssq&tool=quick"]', has_text="选号工具").count() == 1
@@ -8386,7 +8386,7 @@ def test_tools_switch_between_full_and_organize_without_hiding_cards(
     page.click('[data-number-zone="main"] [data-number="1"]')
     page.click('[data-tool-card="organize"]')
     page.wait_for_selector('textarea[name="batch_a"]')
-    assert page.locator("[data-tool-card]").count() == 7
+    assert page.locator("[data-tool-card]").count() == 8
     page.fill(
         'textarea[name="batch_a"]',
         "01 02 03 04 05 06 | 07\n01 02 03 04 05 06 | 07",

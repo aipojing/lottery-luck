@@ -62,9 +62,11 @@ STRING_PROPERTY_VALUES = {
     "freshness_status": {"fresh", "attention", "stale", "empty"},
     # review_status is the only nullable property; omit it or pass None when absent.
     "review_status": {"draft", "saved", "pending_review", "reviewed", "expired"},
-    # The 3D toolbox tools. A closed whitelist: an unknown tool key is rejected, never
-    # passed through, so no free text can ride into an event on this property.
+    # The 3D toolbox tools plus 中奖核对. A closed whitelist: an unknown tool key is
+    # rejected, never passed through, so no free text can ride into an event on
+    # this property.
     "tool_key": {
+        "check",
         "trend",
         "omission",
         "frequency",
