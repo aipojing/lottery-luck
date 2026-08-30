@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from collections import Counter
+from decimal import Decimal
 from typing import Any
 
 from .analysis import filter_candidates
 from .rules import GAME_RULES, parse_numbers
+
+ZERO = Decimal("0")
+ROI_DECIMALS = 4
 
 
 STRATEGY_PRESETS: dict[str, dict[str, Any]] = {
@@ -24,6 +28,48 @@ STRATEGY_PRESETS: dict[str, dict[str, Any]] = {
         "conditions": {"exclude_recent": 0, "min_hot": 2, "max_consecutive_run": 3},
     },
 }
+
+
+def profit_summary(issue_results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Turn a period-by-period ledger into the account a 票友 reads.
+
+    ``issue_results`` is ordered oldest issue first, one row per issue:
+    ``{"issue", "cost", "returned", "pending_count"}``. Money stays ``Decimal``
+    throughout; only the ratio comes back as a float.
+
+    Drawdown is measured against the running peak of the cumulative net curve,
+    and that peak starts at zero: before the first ticket the account is even, so
+    an opening losing run is a real drawdown.
+    """
+    rows = list(issue_results or [])
+    total_cost = sum((row["cost"] for row in rows), ZERO)
+    total_return = sum((row["returned"] for row in rows), ZERO)
+    net = total_return - total_cost
+
+    equity_curve: list[dict[str, Any]] = []
+    running = ZERO
+    peak = ZERO
+    max_drawdown = ZERO
+    losing_streak = 0
+    longest_losing_streak = 0
+    for row in rows:
+        running += row["returned"] - row["cost"]
+        equity_curve.append({"issue": str(row["issue"]), "net": running})
+        peak = max(peak, running)
+        max_drawdown = max(max_drawdown, peak - running)
+        losing_streak = losing_streak + 1 if row["returned"] == ZERO else 0
+        longest_losing_streak = max(longest_losing_streak, losing_streak)
+
+    return {
+        "total_cost": total_cost,
+        "total_return": total_return,
+        "net": net,
+        "roi": round(float(net / total_cost), ROI_DECIMALS) if total_cost else 0.0,
+        "equity_curve": equity_curve,
+        "max_drawdown": max_drawdown,
+        "longest_losing_streak": longest_losing_streak,
+        "pending_total": sum(int(row.get("pending_count") or 0) for row in rows),
+    }
 
 
 def generate_strategy_candidates(
