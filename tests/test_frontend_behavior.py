@@ -6370,6 +6370,16 @@ def test_stale_prediction_response_does_not_overwrite_switched_game_or_history(
     )
 
     assert browser_page.locator("#fortuneNumber").inner_text() == "03 04 05 06 07 08 09"
+    # The history write lands after the render, and the stale ssq response is
+    # still in flight when the dlt one paints. Poll instead of reading once.
+    browser_page.wait_for_function(
+        """() => {
+            const records = JSON.parse(
+                localStorage.getItem('lotteryLuck.fortuneHistory.v1') || '[]'
+            );
+            return records.length === 1 && records[0].game_key === 'dlt';
+        }"""
+    )
     records = browser_page.evaluate(
         "() => JSON.parse(localStorage.getItem('lotteryLuck.fortuneHistory.v1') || '[]')"
     )
@@ -8818,11 +8828,22 @@ def test_research_data_url_is_canonical_and_invalid_route_notice_survives_game_l
 ):
     browser_page.goto(f"{live_server_url}/analysis.html?game=invalid&view=invalid&window=60")
     browser_page.wait_for_selector("#researchDataView:not([hidden])")
+    # The panel becomes visible before the route is rewritten, so wait for the
+    # rewrite itself rather than reading the URL the moment the panel appears.
+    browser_page.wait_for_function(
+        "() => window.location.search === '?game=ssq&view=data&window=60'"
+    )
+    browser_page.wait_for_function(
+        "() => document.querySelector('#apiStatus').textContent.includes('已回到')"
+    )
     assert browser_page.evaluate("() => window.location.search") == "?game=ssq&view=data&window=60"
     assert "已回到" in browser_page.locator("#apiStatus").inner_text()
 
     browser_page.goto(f"{live_server_url}/analysis.html?game=3d&view=data&window=60")
     browser_page.wait_for_selector("#threeDToolbox:not([hidden])")
+    browser_page.wait_for_function(
+        "() => window.location.search === '?game=3d&view=data&window=60'"
+    )
     assert browser_page.evaluate("() => window.location.search") == "?game=3d&view=data&window=60"
 
 
