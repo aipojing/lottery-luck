@@ -2,7 +2,11 @@
   "use strict";
 
   const GAME_KEYS = ["ssq", "dlt", "3d", "pl3", "kl8"];
-  const TOOL_KEYS = ["quick", "lock", "full", "dantuo", "conditional", "reduce", "organize"];
+  const TOOL_KEYS = ["quick", "lock", "full", "dantuo", "conditional", "reduce", "organize", "check"];
+  const SUBMIT_LABELS = { check: "开始核对" };
+  const CHECK_ISSUE_LIMIT = 20;
+  const PRIZE_CHECK_DISCLAIMER = "中奖核对结果仅供参考，以官方开奖公告和实体站点兑奖为准。";
+  const EMPTY_CELL = "—";
   const BASKET_KEY = "lottery_tool_basket_v1";
   const HANDOFF_KEY = "lottery_research_handoff_v1";
   const HANDOFF_MAX_AGE_MS = 30 * 60 * 1000;
@@ -61,6 +65,8 @@
       special: numberList(entry.special),
       positions: Array.isArray(entry.positions) ? entry.positions.map(numberList) : [],
       play_type: playType,
+      // 追加是投注的一部分：成本 3 元，一、二等奖多拿一份，核对时必须知道。
+      add_on: entry.add_on === true,
       multiplier: Number.isInteger(entry.multiplier) && entry.multiplier > 0 ? entry.multiplier : 1,
       entry_cost: Number.isFinite(entry.entry_cost) && entry.entry_cost > 0 ? entry.entry_cost : 0,
       source: typeof entry.source === "string" ? entry.source : "quick",
@@ -71,7 +77,7 @@
   }
 
   function entryIdentity(entry) {
-    return [entry.game_key, entry.play_type || "straight", entry.main.join(" "), entry.special.join(" "), entry.positions.map((item) => item.join(" ")).join("|")].join("/");
+    return [entry.game_key, entry.play_type || "straight", entry.add_on ? "add_on" : "plain", entry.main.join(" "), entry.special.join(" "), entry.positions.map((item) => item.join(" ")).join("|")].join("/");
   }
 
   function sanitizeBasket(value) {
@@ -286,7 +292,7 @@
   }
 
   function formatCsv(gameKey, entries, defaultSource = "quick") {
-    const rows = ["game_key,main,special,source,play_type"];
+    const rows = ["game_key,main,special,source,play_type,add_on"];
     (Array.isArray(entries) ? entries : []).forEach((entry) => {
       const normalized = normalizeEntry(
         { ...entry, source: typeof entry?.source === "string" ? entry.source : defaultSource },
@@ -302,6 +308,7 @@
         normalized.special.join(" "),
         normalized.source,
         normalized.play_type || "straight",
+        normalized.add_on ? "true" : "false",
       ].map(csvCell).join(","));
     });
     return rows.join("\n");
@@ -430,10 +437,83 @@
       const hasCurrent = lastComputed?.gameKey === gameKey && (lastComputed.source || lastComputed.entries?.length);
       const currentCount = lastComputed?.ticketCount || lastComputed?.entries?.length || 0;
       body = `<label>预算（元）<input name="budget" type="number" min="2" max="20000" value="20"></label>${hasCurrent ? `<label class="basket-check"><input type="radio" name="reduce_source" value="current" checked> 使用刚计算出的${lastComputed.label || "完整组合"}（${currentCount} 注）</label>` : ""}<label class="basket-check"><input type="radio" name="reduce_source" value="basket" ${hasCurrent ? "" : "checked"}> 使用号码篮</label><div class="reduce-entries">${basketCheckboxes(gameKey)}</div>${optionsMarkup(game)}`;
+    } else if (tool === "check") {
+      body = checkMarkup(gameKey);
     } else {
       body = `<label>批次 A<textarea name="batch_a" rows="5" placeholder="每行一注号码"></textarea></label><label>批次 B<textarea name="batch_b" rows="5" placeholder="每行一注号码"></textarea></label><label>整理方式 <select name="operation"><option value="dedupe">批次 A 去重</option><option value="union">合并</option><option value="intersection">交集</option><option value="difference">A 减 B</option></select></label>${optionsMarkup(game)}`;
     }
-    return `<form class="tool-form${tool === "conditional" ? " conditional-form" : ""}" data-action="${action}" data-tool="${tool}" novalidate>${body}<button class="tool-submit" type="submit">执行${document.querySelector(`[data-tool-card="${tool}"] strong`)?.textContent || "工具"}</button></form>`;
+    const submitLabel = SUBMIT_LABELS[tool]
+      || `执行${document.querySelector(`[data-tool-card="${tool}"] strong`)?.textContent || "工具"}`;
+    return `<form class="tool-form${tool === "conditional" ? " conditional-form" : ""}" data-action="${action}" data-tool="${tool}" novalidate>${body}<button class="tool-submit" type="submit">${submitLabel}</button></form>`;
+  }
+
+  function checkMarkup(gameKey) {
+    const basketCount = readBasket().games[gameKey].length;
+    const addOn = gameKey === "dlt"
+      ? '<label class="basket-check"><input name="check_add_on" type="checkbox"> 按追加计算</label>'
+      : "";
+    return `<label>开奖期号 <select name="issue"></select></label>
+      <p class="tool-help">更早期号可直接输入</p>
+      <label>期号 <input name="issue_text" type="text" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="例如 2026067"></label>
+      <fieldset><legend>号码来源</legend>
+        <label class="basket-check"><input type="radio" name="check_source" value="basket" checked> 用号码篮（${basketCount} 组）</label>
+        <label class="basket-check"><input type="radio" name="check_source" value="text"> 粘贴号码</label>
+      </fieldset>
+      <label>粘贴号码<textarea name="check_text" rows="6" placeholder="每行一注号码"></textarea></label>${addOn}`;
+  }
+
+  async function loadCheckIssues(gameKey, form) {
+    const select = form?.elements?.issue;
+    if (!select) return;
+    try {
+      const response = await fetch(`/api/draws/${gameKey}?limit=${CHECK_ISSUE_LIMIT}`);
+      if (!response.ok) throw new Error("issues unavailable");
+      const payload = await response.json();
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      select.replaceChildren(...items.map((item) => {
+        const option = document.createElement("option");
+        option.value = item.issue;
+        option.textContent = `第${item.issue}期 · ${item.draw_date}`;
+        return option;
+      }));
+    } catch (_) {
+      setStatus("开奖期号列表读取失败，可直接输入期号。", true);
+    }
+  }
+
+  // 组选包号一条只存两个数字，官方一注组选3 是一个确定的三位多重集，
+  // 所以核对时展开成 AAB 与 ABB 两注，成本也按两注算。
+  function expandForCheck(entry) {
+    const base = {
+      main: [...entry.main],
+      special: [...(entry.special || [])],
+      play_type: entry.play_type || null,
+      add_on: entry.add_on === true,
+    };
+    if (base.play_type !== "group3" || base.main.length !== 2) return [base];
+    const [first, second] = base.main;
+    return [
+      { ...base, main: [first, first, second] },
+      { ...base, main: [first, second, second] },
+    ];
+  }
+
+  function checkEntriesFromBasket(gameKey) {
+    return readBasket().games[gameKey].flatMap((entry) => expandForCheck(entry));
+  }
+
+  function checkPayloadSize(form, gameKey) {
+    if (!form || form.dataset.tool !== "check") return 0;
+    if (form.elements.check_source?.value === "text") {
+      return String(form.elements.check_text?.value || "").split("\n").filter((line) => line.trim()).length;
+    }
+    return checkEntriesFromBasket(gameKey).length;
+  }
+
+  function updateCheckSubmitState(form, gameKey) {
+    if (!form || form.dataset.tool !== "check") return;
+    const submit = form.querySelector('[type="submit"]');
+    if (submit) submit.disabled = checkPayloadSize(form, gameKey) === 0;
   }
 
   function basketCheckboxes(gameKey) {
@@ -480,7 +560,12 @@
     const form = document.querySelector("#toolForm");
     form.hidden = false;
     form.innerHTML = config?.games?.[game] ? formMarkup(game, tool) : "<p class=\"tool-empty\">工具配置不可用，暂不能提交。</p>";
-    updateLiveCost(form.querySelector("form"), game, tool);
+    const toolForm = form.querySelector("form");
+    updateLiveCost(toolForm, game, tool);
+    if (tool === "check") {
+      updateCheckSubmitState(toolForm, game);
+      loadCheckIssues(game, toolForm);
+    }
   }
 
   function updateDantuoLabel(game) {
@@ -728,6 +813,18 @@
         },
       };
     }
+    if (tool === "check") {
+      const issue = String(form.elements.issue_text?.value || "").trim() || form.elements.issue?.value || "";
+      const usesText = form.elements.check_source?.value === "text";
+      const body = { issue: issue || null };
+      if (usesText) {
+        body.text = form.elements.check_text?.value || "";
+        body.add_on = Boolean(form.elements.check_add_on?.checked);
+      } else {
+        body.entries = checkEntriesFromBasket(gameKey);
+      }
+      return { endpoint: `/api/prize-check/${gameKey}`, body };
+    }
     return { endpoint: `/api/tools/${gameKey}/${form.dataset.action}`, body: serializeForm(form, gameKey, tool) };
   }
 
@@ -747,6 +844,90 @@
       return `<li><strong>${zoneNames[zone] || zone}</strong>：${text}</li>`;
     }).join("");
     return `<section class="reduction-meta"><p>原始组合：${original} 注；缩减比例：${(ratio * 100).toFixed(1)}%。</p><h3>覆盖分布</h3><ul>${coverage || "<li>暂无覆盖数据。</li>"}</ul><p class="tool-warning">仅作组合管理，不提高中奖概率。${payload.disclaimer || ""}</p></section>`;
+  }
+
+  function checkPlayLabel(gameKey, entry) {
+    // Pasted lines are parsed server side, so their play type is not echoed back;
+    // basket entries carry theirs.
+    if (!(entry?.main || []).length) return EMPTY_CELL;
+    if (gameKey === "3d" || gameKey === "pl3") {
+      return { group3: "组选3", group6: "组选6" }[entry?.play_type] || "直选";
+    }
+    if (gameKey === "kl8") return `选${(entry?.main || []).length}`;
+    return EMPTY_CELL;
+  }
+
+  function checkNumberText(gameKey, entry) {
+    if (!entry) return EMPTY_CELL;
+    // A pasted line is shown exactly as it was typed.
+    if (entry.text) return entry.text;
+    const main = (entry.main || []).map((number) => (gameKey === "3d" || gameKey === "pl3" ? number : String(number).padStart(2, "0")));
+    const special = (entry.special || []).map((number) => String(number).padStart(2, "0"));
+    const digits = gameKey === "3d" || gameKey === "pl3";
+    const mainText = digits ? main.join("") : main.join(" ");
+    return special.length ? `${mainText} | ${special.join(" ")}` : mainText;
+  }
+
+  function checkMoney(value) {
+    if (value === null || value === undefined) return EMPTY_CELL;
+    const amount = Number(value);
+    return Number.isFinite(amount) ? `${amount.toLocaleString("zh-CN")} 元` : EMPTY_CELL;
+  }
+
+  function checkHitText(result) {
+    const parts = [(result.hit_main || []).join(" "), (result.hit_special || []).join(" ")].filter(Boolean);
+    return parts.length ? parts.join(" + ") : EMPTY_CELL;
+  }
+
+  function checkSummaryText(totals) {
+    const net = Number(totals.net || 0);
+    const sign = net >= 0 ? "+" : "-";
+    return `总投入 ${Number(totals.cost || 0)} 元 · 总奖金 ${Number(totals.amount || 0)} 元`
+      + ` · 盈亏 ${sign}${Math.abs(net).toLocaleString("zh-CN")} 元 · 中奖 ${Number(totals.winning_count || 0)} 注`;
+  }
+
+  function renderCheckResult(payload, gameKey, sentEntries) {
+    const panel = document.querySelector("#toolResult");
+    panel.querySelector("#resultTitle").textContent = `第${payload.issue}期核对结果`;
+    panel.querySelector(".tool-result-body")?.remove();
+    panel.querySelector("#resultEmpty")?.remove();
+    const totals = payload.totals || {};
+    const results = Array.isArray(payload.results) ? payload.results : [];
+    const invalid = Array.isArray(payload.invalid_lines) ? payload.invalid_lines : [];
+    const drawText = checkNumberText(gameKey, {
+      main: payload.draw?.main_numbers || [],
+      special: payload.draw?.special_numbers || [],
+    });
+    const pending = Number(totals.pending_count || 0);
+    const body = document.createElement("div");
+    body.className = "tool-result-body";
+    body.innerHTML = `
+      <section class="check-summary">
+        <p class="check-draw">开奖号码 ${drawText} · ${payload.draw?.draw_date || ""}</p>
+        <p class="check-total">${checkSummaryText(totals)}</p>
+        ${pending ? `<p class="check-pending">含 ${pending} 注奖金待官方公布，未计入合计</p>` : ""}
+      </section>
+      ${invalid.length ? `<ul class="check-invalid">${invalid.map((line) => `<li>第 ${line.line} 行无法识别：${line.text}</li>`).join("")}</ul>` : ""}
+      <table class="check-detail">
+        <thead><tr><th>号码</th><th>玩法</th><th>奖级</th><th>命中</th><th>奖金</th></tr></thead>
+        <tbody>${results.map((result) => {
+          const entry = sentEntries[result.index];
+          const won = Boolean(result.grade_key);
+          return `<tr class="check-row${won ? " is-winning" : ""}">`
+            + `<td>${checkNumberText(gameKey, entry)}</td>`
+            + `<td>${checkPlayLabel(gameKey, entry)}</td>`
+            + `<td>${won ? result.grade_name : "未中"}</td>`
+            + `<td>${won ? checkHitText(result) : EMPTY_CELL}</td>`
+            + `<td>${checkMoney(result.amount)}</td></tr>`;
+        }).join("")}</tbody>
+      </table>
+      <p class="check-disclaimer">${PRIZE_CHECK_DISCLAIMER}</p>`;
+    panel.querySelector("#costSummary").before(body);
+    panel.querySelector("#costSummary").textContent = `本次核对 ${results.length} 注，投入 ${Number(totals.cost || 0)} 元`;
+    panel.dataset.resultGame = gameKey;
+    panel.dataset.resultTool = "check";
+    panel.__entries = [];
+    panel.__payload = payload;
   }
 
   function renderResult(payload, gameKey, tool) {
@@ -776,7 +957,11 @@
     panel.dataset.resultTool = tool;
     panel.__entries = entries;
     panel.__payload = payload;
-    panel.__basketMeta = { entry_cost: payload.entry_cost, multiplier: payload.multiplier };
+    panel.__basketMeta = {
+      entry_cost: payload.entry_cost,
+      multiplier: payload.multiplier,
+      add_on: Number(payload.entry_cost) > Number(payload.unit_cost),
+    };
     if (["full", "dantuo", "group3", "group6"].includes(tool) && (entries.length || payload.reduction_source)) {
       lastComputed = {
         gameKey,
@@ -830,6 +1015,18 @@
     downloadEntriesCsv(gameKey, readBasket().games[gameKey]);
   }
 
+  // The report is indexed by entry, and a pasted basket is parsed server side,
+  // so the rows the reader sees come from whichever list was actually sent.
+  function checkedEntries(body, payload) {
+    if (Array.isArray(body.entries)) return body.entries;
+    const invalid = new Set((payload.invalid_lines || []).map((line) => line.line));
+    return String(body.text || "")
+      .split("\n")
+      .map((line, index) => ({ line: index + 1, text: line }))
+      .filter((line) => line.text.trim() && !invalid.has(line.line))
+      .map((line) => ({ text: line.text, main: [], special: [] }));
+  }
+
   async function submitTool(form) {
     const { game, tool } = urlState();
     const request = { game, tool, token: ++requestToken };
@@ -844,15 +1041,26 @@
         body: JSON.stringify(body),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.detail?.message || "请求未能完成，请检查条件后重试。");
+      if (!response.ok) {
+        const detail = typeof payload.detail === "string" ? payload.detail : payload.detail?.message;
+        throw new Error(detail || "请求未能完成，请检查条件后重试。");
+      }
       const current = urlState();
       if (request.token !== requestToken || current.game !== request.game || current.tool !== request.tool) return;
-      renderResult(payload, request.game, request.tool);
-      setStatus("结果已更新，可加入号码篮。");
+      if (request.tool === "check") {
+        renderCheckResult(payload, request.game, checkedEntries(body, payload));
+        setStatus("核对完成，结果仅供参考。");
+      } else {
+        renderResult(payload, request.game, request.tool);
+        setStatus("结果已更新，可加入号码篮。");
+      }
     } catch (error) {
       if (request.token === requestToken) setStatus(error.message || "请求未能完成，请稍后重试。", true);
     } finally {
-      if (request.token === requestToken) submit.disabled = false;
+      if (request.token === requestToken) {
+        submit.disabled = false;
+        updateCheckSubmitState(form, request.game);
+      }
     }
   }
 
@@ -924,7 +1132,7 @@
     }
   }
 
-  window.LotteryTools = { normalizeEntry, readBasket, writeBasket, addEntriesToBasket, removeBasketEntry, clearBasket, formatCsv };
+  window.LotteryTools = { normalizeEntry, readBasket, writeBasket, addEntriesToBasket, removeBasketEntry, clearBasket, formatCsv, expandForCheck };
   document.addEventListener("DOMContentLoaded", () => {
     document.addEventListener("click", (event) => {
       const gameButton = event.target.closest("[data-game-key]");
@@ -984,12 +1192,14 @@
       if (!form) return;
       const state = urlState();
       updateLiveCost(form, state.game, state.tool);
+      updateCheckSubmitState(form, state.game);
     });
     document.addEventListener("change", (event) => {
       const form = event.target.closest("#toolWorkbench form");
       if (!form) return;
       const state = urlState();
       updateLiveCost(form, state.game, state.tool);
+      updateCheckSubmitState(form, state.game);
     });
     document.addEventListener("submit", (event) => {
       const form = event.target.closest("#toolWorkbench form");

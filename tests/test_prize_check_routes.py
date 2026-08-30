@@ -91,6 +91,16 @@ def _seed_database(db_path):
             """,
             (grade_index, grade_type, type_num, type_money),
         )
+    # 福彩3D 2026154 真实开奖 377（组三形态）。
+    connection.execute(
+        """
+        INSERT INTO draws (game_key, game_name, issue, draw_date, week,
+                           red_numbers, blue_number, sales, pool_money,
+                           content, details_url, video_url, prizegrades_json)
+        VALUES ('3d', '福彩3D', '2026154', '2026-06-13', '六', '3,7,7', '',
+                '', '', '', '', '', '[]')
+        """
+    )
     connection.commit()
     connection.close()
 
@@ -401,3 +411,27 @@ def test_pasted_dlt_tickets_are_plain_by_default(prize_client):
     body = response.json()
     assert body["results"][0]["cost"] == "2"
     assert body["results"][0]["amount"] == "10000000"
+
+
+def test_expanded_group3_pair_wins_exactly_one_of_its_two_tickets(prize_client):
+    """组选包号存的两位数字展开成 AAB / ABB 后，开奖组三只中其中一注。"""
+    response = prize_client.post(
+        "/api/prize-check/3d",
+        json={
+            "issue": "2026154",
+            "entries": [
+                {"main": [3, 3, 7], "special": [], "play_type": "group3"},
+                {"main": [3, 7, 7], "special": [], "play_type": "group3"},
+            ],
+        },
+    )
+
+    body = response.json()
+    assert [result["grade_name"] for result in body["results"]] == [None, "组选3"]
+    assert body["totals"] == {
+        "cost": "4",
+        "amount": "346",
+        "net": "342",
+        "winning_count": 1,
+        "pending_count": 0,
+    }

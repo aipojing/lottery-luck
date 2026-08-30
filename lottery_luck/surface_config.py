@@ -16,7 +16,7 @@ DIGIT_STRATEGY_FIELDS = [
     "max_consecutive_run", "prime_composite", "mod3", "tail_exclude",
     "tail_include", "min_omission",
 ]
-COMMON_TOOLS = ["quick", "lock", "full", "dantuo", "conditional", "reduce", "organize"]
+COMMON_TOOLS = ["quick", "lock", "full", "dantuo", "conditional", "reduce", "organize", "check"]
 
 GAME_SURFACES: dict[str, dict[str, Any]] = {
     "ssq": {

@@ -8966,3 +8966,146 @@ def test_draw_page_leaves_the_first_prize_card_empty_for_sports_lottery(
     browser_page.wait_for_selector("#drawGradeBody tr")
 
     assert browser_page.locator("#drawFirstPrize").inner_text() == "—"
+
+
+PRIZE_CHECK_DISCLAIMER = "中奖核对结果仅供参考，以官方开奖公告和实体站点兑奖为准。"
+
+
+def _ssq_check_lines(draw):
+    """Five pasted lines: 一等奖 / 三等奖 / 六等奖 / 未中 / 格式错误."""
+    main = draw["main_numbers"]
+    special = draw["special_numbers"][0]
+    outsiders = [f"{i:02d}" for i in range(1, 34) if f"{i:02d}" not in main]
+    other_blue = next(f"{i:02d}" for i in range(1, 17) if f"{i:02d}" != special)
+    return [
+        f"{' '.join(main)} | {special}",
+        f"{' '.join(main[:5] + outsiders[:1])} | {special}",
+        f"{' '.join(outsiders[:6])} | {special}",
+        f"{' '.join(outsiders[:6])} | {other_blue}",
+        "乱码 not a ticket",
+    ]
+
+
+def _open_prize_checker(page, live_server_url, game_key="ssq"):
+    page.goto(f"{live_server_url}/tools.html?game={game_key}&tool=check")
+    page.wait_for_selector("#toolWorkbench form[data-tool='check']")
+    page.wait_for_function(
+        "() => document.querySelector(\"select[name='issue']\")?.options.length > 0"
+        " && document.querySelector(\"select[name='issue']\").value !== ''"
+    )
+
+
+def test_prize_checker_checks_pasted_lines_against_a_real_draw(live_server_url, browser_page):
+    latest = _latest_draw(browser_page, live_server_url, "ssq")
+    _open_prize_checker(browser_page, live_server_url)
+
+    browser_page.check("input[name='check_source'][value='text']")
+    browser_page.fill("textarea[name='check_text']", "\n".join(_ssq_check_lines(latest)))
+    browser_page.click(".tool-submit")
+    browser_page.wait_for_selector(".check-summary")
+
+    summary = browser_page.locator(".check-summary").inner_text()
+    assert "总投入 8 元" in summary
+    assert "中奖 3 注" in summary
+
+    rows = browser_page.locator(".check-detail tbody tr")
+    assert rows.count() == 4
+    assert "一等奖" in rows.nth(0).inner_text()
+    assert "三等奖" in rows.nth(1).inner_text()
+    assert "六等奖" in rows.nth(2).inner_text()
+    assert "未中" in rows.nth(3).inner_text()
+    assert rows.nth(0).get_attribute("class") != rows.nth(3).get_attribute("class")
+
+    assert "第 5 行" in browser_page.locator(".check-invalid").inner_text()
+    assert PRIZE_CHECK_DISCLAIMER in browser_page.locator(".check-disclaimer").inner_text()
+
+
+def test_prize_checker_lists_recent_issues_and_accepts_a_typed_issue(
+    live_server_url, browser_page
+):
+    latest = _latest_draw(browser_page, live_server_url, "ssq")
+    _open_prize_checker(browser_page, live_server_url)
+
+    options = browser_page.locator("select[name='issue'] option")
+    assert options.count() > 1
+    assert options.first.inner_text() == f"第{latest['issue']}期 · {latest['draw_date']}"
+    assert "更早期号可直接输入" in browser_page.locator("#toolWorkbench").inner_text()
+    assert browser_page.locator("input[name='issue_text']").count() == 1
+
+
+def test_prize_checker_submit_stays_disabled_until_there_is_something_to_check(
+    live_server_url, browser_page
+):
+    _open_prize_checker(browser_page, live_server_url)
+
+    assert browser_page.locator(".tool-submit").inner_text() == "开始核对"
+    assert browser_page.locator(".tool-submit").is_disabled()
+
+    browser_page.check("input[name='check_source'][value='text']")
+    browser_page.fill("textarea[name='check_text']", "04 19 27 29 30 32 | 13")
+    assert browser_page.locator(".tool-submit").is_enabled()
+
+
+def test_prize_checker_offers_the_add_on_switch_only_for_the_sports_lottery(
+    live_server_url, browser_page
+):
+    _open_prize_checker(browser_page, live_server_url, "dlt")
+    assert browser_page.locator("input[name='check_add_on']").count() == 1
+
+    _open_prize_checker(browser_page, live_server_url, "ssq")
+    assert browser_page.locator("input[name='check_add_on']").count() == 0
+
+
+def test_prize_checker_checks_the_number_basket(live_server_url, browser_page):
+    latest = _latest_draw(browser_page, live_server_url, "ssq")
+    _open_prize_checker(browser_page, live_server_url)
+    browser_page.evaluate(
+        "(main) => LotteryTools.addEntriesToBasket('ssq',"
+        " [{main: main.map(Number), special: [13]}], 'quick')",
+        latest["main_numbers"],
+    )
+
+    browser_page.reload()
+    browser_page.wait_for_function(
+        "() => document.querySelector(\"select[name='issue']\")?.options.length > 0"
+    )
+    assert "用号码篮（1 组）" in browser_page.locator("#toolWorkbench").inner_text()
+    browser_page.click(".tool-submit")
+    browser_page.wait_for_selector(".check-detail tbody tr")
+
+    assert browser_page.locator(".check-detail tbody tr").count() == 1
+
+
+def test_group3_basket_entry_is_expanded_into_two_tickets(live_server_url, browser_page):
+    browser_page.goto(f"{live_server_url}/tools.html?game=3d&tool=check")
+    browser_page.wait_for_selector("#toolWorkbench form[data-tool='check']")
+
+    expanded = browser_page.evaluate(
+        "() => LotteryTools.expandForCheck({main: [1, 2], special: [], play_type: 'group3'})"
+    )
+
+    assert [entry["main"] for entry in expanded] == [[1, 1, 2], [1, 2, 2]]
+    assert all(entry["play_type"] == "group3" for entry in expanded)
+
+
+def test_basket_entries_keep_the_add_on_flag_in_storage_and_csv(live_server_url, browser_page):
+    browser_page.goto(f"{live_server_url}/tools.html?game=dlt&tool=quick")
+    browser_page.wait_for_selector("#toolWorkbench form")
+
+    result = browser_page.evaluate(
+        """() => {
+          LotteryTools.clearBasket('dlt');
+          LotteryTools.addEntriesToBasket(
+            'dlt',
+            [{main: [1, 2, 3, 4, 5], special: [6, 7]}],
+            'quick',
+            {add_on: true},
+          );
+          const entries = LotteryTools.readBasket().games.dlt;
+          return {entries, csv: LotteryTools.formatCsv('dlt', entries)};
+        }"""
+    )
+
+    assert result["entries"][0]["add_on"] is True
+    assert result["csv"].splitlines()[0] == "game_key,main,special,source,play_type,add_on"
+    assert result["csv"].splitlines()[1].endswith(",true")

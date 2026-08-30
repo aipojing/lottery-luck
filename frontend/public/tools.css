@@ -415,3 +415,70 @@
     animation-iteration-count: 1 !important;
   }
 }
+
+/* 中奖核对：汇总卡、明细表、行级错误与免责。 */
+.check-summary {
+  border: 1px solid rgba(214, 169, 88, 0.2);
+  background: rgba(214, 169, 88, 0.06);
+  padding: 12px 14px;
+}
+
+.check-summary p {
+  margin: 0;
+}
+
+.check-summary .check-total {
+  margin-top: 6px;
+  color: var(--gold-soft);
+  font-size: 15px;
+}
+
+.check-summary .check-pending,
+.check-invalid {
+  margin-top: 6px;
+  color: #d8a24a;
+  font-size: 12px;
+}
+
+.check-invalid {
+  margin: 10px 0 0;
+  padding-left: 18px;
+}
+
+.check-detail {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.check-detail th,
+.check-detail td {
+  border-bottom: 1px solid rgba(214, 169, 88, 0.12);
+  padding: 8px 6px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.check-detail th {
+  color: var(--quiet);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.check-detail td:last-child,
+.check-detail th:last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.check-row.is-winning {
+  color: var(--gold-soft);
+  background: rgba(214, 169, 88, 0.1);
+}
+
+.check-disclaimer {
+  margin: 12px 0 0;
+  color: var(--quiet);
+  font-size: 12px;
+}
