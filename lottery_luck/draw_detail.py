@@ -70,6 +70,18 @@ def normalized_grades(
     raise ValueError(f"unsupported game_key: {game_key}")
 
 
+def draw_numbers(raw: Any) -> list[str]:
+    """Split a stored number column, keeping the provider's own padding.
+
+    福彩/体彩 write lottery numbers zero padded (``04,19,27``) and digit games
+    write bare digits (``4,0,9``); both spellings are meaningful, so nothing is
+    reformatted here.
+    """
+    if raw is None:
+        return []
+    return [part.strip() for part in str(raw).split(",") if part.strip()]
+
+
 def first_prize_distribution(game_key: str, content: str | None) -> str | None:
     """Where the top prize fell, as 福彩 publishes it (`辽宁1注，四川1注，共3注。`).
 

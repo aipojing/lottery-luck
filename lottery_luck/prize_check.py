@@ -15,7 +15,8 @@ import re
 from decimal import Decimal
 from typing import Any
 
-from .draw_detail import grade_display_name
+from .draw_detail import draw_numbers, grade_display_name, normalized_grades
+from .repository import draw_detail_row, draws_page, prize_grade_rows
 from .rules import GAME_RULES
 
 DIGIT_GAMES = ("3d", "pl3")
@@ -76,6 +77,14 @@ DIGIT_GRADE_KEYS = {
 }
 PL5_GRADE_KEY = "一等奖"
 
+DEFAULT_ENTRY_COST = Decimal("2")
+# 大乐透追加票 3 元/注，只有一、二等奖多拿一份。
+DLT_ADD_ON_COST = Decimal("3")
+ADD_ON_SUFFIX = "(追加)"
+ADD_ON_GRADES = ("一等奖", "二等奖")
+ZERO = Decimal("0")
+DRAW_NOT_FOUND_MESSAGE = "该期开奖数据不存在"
+
 # 固定单注奖金（domain-reference 第 2 节）。浮动奖级不在表内，缺当期数据时
 # 由结算层标记为「奖金待官方公布」。快乐8 逐期变化，永远没有固定表。
 FIXED_AMOUNTS: dict[str, dict[str, Decimal]] = {
@@ -105,6 +114,10 @@ FIXED_AMOUNTS: dict[str, dict[str, Decimal]] = {
     "pl5": {PL5_GRADE_KEY: Decimal("100000")},
     "kl8": {},
 }
+
+
+class DrawNotFoundError(Exception):
+    """The requested game/issue pair has no draw stored."""
 
 
 def grade_for(
@@ -277,3 +290,174 @@ def _canonical_numbers(game_key: str, raw: Any, label: str) -> list[str]:
             raise ValueError(f"{label}含非数字内容：{value}") from exc
         numbers.append(f"{number:02d}" if padded else str(number))
     return numbers
+
+
+# ---------------------------------------------------------------- 金额结算
+
+
+def settle_entry(
+    game_key: str,
+    grade: dict[str, Any] | None,
+    entry: dict[str, Any],
+    issue_grades: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Turn a grade into money: what this issue paid, or the fixed fallback."""
+    game = _require_game(game_key)
+    cost = _entry_cost(game, entry)
+    if grade is None:
+        return _no_prize(cost)
+
+    published = {
+        str(row.get("grade_key")): row.get("single_amount")
+        for row in issue_grades or []
+    }
+    grade_key = grade["grade_key"]
+    # 快乐8 没有固定表：当期奖级表里没有这个 key，这注就是没中。
+    if game == "kl8" and grade_key not in published:
+        return _no_prize(cost)
+
+    amount = _prize_amount(game, grade_key, published, entry)
+    return {
+        "grade_key": grade_key,
+        "grade_name": grade["grade_name"],
+        "amount": amount,
+        "amount_pending": amount is None,
+        "cost": cost,
+    }
+
+
+def check_entries(
+    game_key: str,
+    issue: str | None,
+    entries: list[dict[str, Any]],
+    conn: Any,
+) -> dict[str, Any]:
+    """Check a whole basket against one draw and add the money up."""
+    game = _require_game(game_key)
+    resolved_issue, draw_row = _resolve_draw(conn, game, issue)
+    draw = {
+        "main_numbers": draw_numbers(draw_row.get("red_numbers")),
+        "special_numbers": draw_numbers(draw_row.get("blue_number")),
+        "draw_date": str(draw_row.get("draw_date") or ""),
+    }
+    issue_grades = normalized_grades(
+        game,
+        prize_grade_rows(conn, game, resolved_issue),
+        draw_row.get("prizegrades_json"),
+    )
+    results = [
+        _checked_entry(game, index, entry, draw, issue_grades)
+        for index, entry in enumerate(entries or [])
+    ]
+    return {
+        "game_key": game,
+        "issue": resolved_issue,
+        "draw": draw,
+        "results": results,
+        "totals": _totals(results),
+    }
+
+
+def _checked_entry(
+    game_key: str,
+    index: int,
+    entry: dict[str, Any],
+    draw: dict[str, Any],
+    issue_grades: list[dict[str, Any]],
+) -> dict[str, Any]:
+    try:
+        grade = grade_for(game_key, entry, draw)
+    except ValueError as exc:
+        # The reader needs to know which line of their paste is wrong.
+        raise ValueError(f"第{index + 1}注：{exc}") from exc
+    settled = settle_entry(game_key, grade, entry, issue_grades)
+    won = settled["grade_key"] is not None
+    return {
+        "index": index,
+        "grade_key": settled["grade_key"],
+        "grade_name": settled["grade_name"],
+        "hit_main": list(grade["hit_main"]) if won else [],
+        "hit_special": list(grade["hit_special"]) if won else [],
+        "amount": settled["amount"],
+        "amount_pending": settled["amount_pending"],
+        "cost": settled["cost"],
+    }
+
+
+def _resolve_draw(conn: Any, game_key: str, issue: str | None) -> tuple[str, dict[str, Any]]:
+    resolved = str(issue or "").strip()
+    if not resolved:
+        latest = draws_page(conn, game_key, limit=1)
+        if not latest:
+            raise DrawNotFoundError(DRAW_NOT_FOUND_MESSAGE)
+        resolved = str(latest[0]["issue"])
+    row = draw_detail_row(conn, game_key, resolved)
+    if row is None:
+        raise DrawNotFoundError(DRAW_NOT_FOUND_MESSAGE)
+    return resolved, row
+
+
+def _prize_amount(
+    game_key: str,
+    grade_key: str,
+    published: dict[str, Any],
+    entry: dict[str, Any],
+) -> Decimal | None:
+    base = _published_or_fixed(game_key, grade_key, published)
+    if not _add_on_applies(game_key, grade_key, entry):
+        return base
+    bonus = _published_or_fixed(game_key, grade_key + ADD_ON_SUFFIX, published)
+    if base is None or bonus is None:
+        return None
+    return base + bonus
+
+
+def _published_or_fixed(
+    game_key: str,
+    grade_key: str,
+    published: dict[str, Any],
+) -> Decimal | None:
+    amount = published.get(grade_key)
+    if amount is not None:
+        return amount
+    return FIXED_AMOUNTS.get(game_key, {}).get(grade_key)
+
+
+def _add_on_applies(game_key: str, grade_key: str, entry: dict[str, Any]) -> bool:
+    return (
+        game_key == "dlt"
+        and entry.get("add_on") is True
+        and grade_key in ADD_ON_GRADES
+    )
+
+
+def _entry_cost(game_key: str, entry: dict[str, Any]) -> Decimal:
+    if game_key == "dlt" and entry.get("add_on") is True:
+        return DLT_ADD_ON_COST
+    return DEFAULT_ENTRY_COST
+
+
+def _no_prize(cost: Decimal) -> dict[str, Any]:
+    return {
+        "grade_key": None,
+        "grade_name": None,
+        "amount": None,
+        "amount_pending": False,
+        "cost": cost,
+    }
+
+
+def _totals(results: list[dict[str, Any]]) -> dict[str, Any]:
+    cost = sum((result["cost"] for result in results), ZERO)
+    # 待公布的奖金不参与合计，否则盈亏会凭空少一块。
+    amount = sum(
+        (result["amount"] for result in results if result["amount"] is not None),
+        ZERO,
+    )
+    return {
+        "cost": cost,
+        "amount": amount,
+        "net": amount - cost,
+        "winning_count": sum(1 for result in results if result["grade_key"]),
+        "pending_count": sum(1 for result in results if result["amount_pending"]),
+    }

@@ -14,7 +14,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from .draw_detail import first_prize_distribution, normalized_grades
+from .draw_detail import draw_numbers, first_prize_distribution, normalized_grades
 from .http_cache import public_cache
 from .plan_routes import get_repository
 from .repository import LotteryRepository
@@ -106,14 +106,9 @@ def _list_item(row: dict[str, Any]) -> dict[str, Any]:
         "issue": _text(row.get("issue")),
         "draw_date": _text(row.get("draw_date")),
         "week": _text(row.get("week")),
-        "main_numbers": _numbers(row.get("red_numbers")),
-        "special_numbers": _numbers(row.get("blue_number")),
+        "main_numbers": draw_numbers(row.get("red_numbers")),
+        "special_numbers": draw_numbers(row.get("blue_number")),
     }
-
-
-def _numbers(raw: Any) -> list[str]:
-    """Stored numbers keep the provider's own padding: 双色球 04, 福彩3D 4."""
-    return [part.strip() for part in _text(raw).split(",") if part.strip()]
 
 
 def _serialized_grade(grade: dict[str, Any]) -> dict[str, Any]:

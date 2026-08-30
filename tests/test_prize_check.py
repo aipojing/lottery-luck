@@ -2,7 +2,67 @@ from decimal import Decimal
 
 import pytest
 
-from lottery_luck.prize_check import FIXED_AMOUNTS, grade_for
+import sqlite3
+
+from lottery_luck.prize_check import (
+    FIXED_AMOUNTS,
+    DrawNotFoundError,
+    check_entries,
+    grade_for,
+    settle_entry,
+)
+
+
+@pytest.fixture()
+def prize_check_conn(tmp_path):
+    """One ssq issue with the prize rows 2026067 actually published."""
+    connection = sqlite3.connect(tmp_path / "prize-check.sqlite")
+    connection.row_factory = sqlite3.Row
+    connection.execute(
+        """
+        CREATE TABLE draws (
+            game_key TEXT, game_name TEXT, issue TEXT, draw_date TEXT, week TEXT,
+            red_numbers TEXT, blue_number TEXT, sales TEXT, pool_money TEXT,
+            content TEXT, details_url TEXT, video_url TEXT, prizegrades_json TEXT,
+            PRIMARY KEY (game_key, issue)
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE prizegrades (
+            game_key TEXT, game_name TEXT, issue TEXT, draw_date TEXT,
+            grade_index TEXT, grade_type TEXT, type_num TEXT, type_money TEXT,
+            PRIMARY KEY (game_key, issue, grade_index)
+        )
+        """
+    )
+    connection.execute(
+        """
+        INSERT INTO draws (game_key, game_name, issue, draw_date, week,
+                           red_numbers, blue_number, sales, pool_money, content,
+                           details_url, video_url, prizegrades_json)
+        VALUES ('ssq', '双色球', '2026067', '2026-06-14', '日',
+                '04,19,27,29,30,32', '13', '414869642', '658469423', '', '', '', '[]')
+        """
+    )
+    # 二等奖当期金额缺失（浮动奖）、三等奖整行缺失（回退固定表）。
+    for grade_index, type_num, type_money in [
+        ("1", "3", "10000000"),
+        ("2", "89", ""),
+        ("4", "56937", "200"),
+    ]:
+        connection.execute(
+            """
+            INSERT INTO prizegrades (game_key, game_name, issue, draw_date,
+                                     grade_index, grade_type, type_num, type_money)
+            VALUES ('ssq', '双色球', '2026067', '2026-06-14', ?, ?, ?, ?)
+            """,
+            (grade_index, grade_index, type_num, type_money),
+        )
+    connection.commit()
+    yield connection
+    connection.close()
 
 
 SSQ_DRAW = {"main_numbers": ["04", "19", "27", "29", "30", "32"], "special_numbers": ["13"]}
@@ -282,3 +342,242 @@ def test_fixed_amounts_match_the_domain_reference():
     assert FIXED_AMOUNTS["pl5"] == {"一等奖": Decimal("100000")}
     # 快乐8 单注奖金逐期变化，禁止固定表。
     assert FIXED_AMOUNTS["kl8"] == {}
+
+
+# =========================== Task 2: 金额结算 ==============================
+
+SSQ_ISSUE_GRADES = [
+    {"grade_key": "1", "grade_name": "一等奖", "winners": 3, "single_amount": Decimal("10000000")},
+    {"grade_key": "2", "grade_name": "二等奖", "winners": 89, "single_amount": None},
+    {"grade_key": "4", "grade_name": "四等奖", "winners": 56937, "single_amount": Decimal("200")},
+]
+DLT_ISSUE_GRADES = [
+    {"grade_key": "一等奖", "grade_name": "一等奖", "winners": 2, "single_amount": Decimal("10000000")},
+    {"grade_key": "一等奖(追加)", "grade_name": "一等奖(追加)", "winners": 1, "single_amount": Decimal("8000000")},
+    {"grade_key": "九等奖", "grade_name": "九等奖", "winners": 9634073, "single_amount": Decimal("5")},
+]
+KL8_ISSUE_GRADES = [
+    {"grade_key": "x3z3", "grade_name": "选3中3", "winners": 63371, "single_amount": Decimal("52")},
+]
+THREE_D_ISSUE_GRADES = [
+    {"grade_key": "1", "grade_name": "直选", "winners": None, "single_amount": Decimal("1040")},
+]
+
+
+def _graded(game_key, entry, draw):
+    from lottery_luck.prize_check import grade_for as _grade_for
+
+    return _grade_for(game_key, entry, draw)
+
+
+def test_settle_uses_the_amount_published_for_this_issue():
+    entry = _entry(["04", "19", "27", "29", "30", "32"], ["13"])
+    grade = _graded("ssq", entry, SSQ_DRAW)
+
+    settled = settle_entry("ssq", grade, entry, SSQ_ISSUE_GRADES)
+
+    assert settled == {
+        "grade_key": "1",
+        "grade_name": "一等奖",
+        "amount": Decimal("10000000"),
+        "amount_pending": False,
+        "cost": Decimal("2"),
+    }
+
+
+def test_settle_falls_back_to_the_fixed_table_when_the_issue_has_no_row():
+    entry = _entry(["04", "19", "27", "29", "30", "33"], ["13"])
+    grade = _graded("ssq", entry, SSQ_DRAW)
+
+    settled = settle_entry("ssq", grade, entry, SSQ_ISSUE_GRADES)
+
+    assert grade["grade_key"] == "3"
+    assert settled["amount"] == Decimal("3000")
+    assert settled["amount_pending"] is False
+
+
+def test_settle_marks_a_floating_grade_without_issue_data_as_pending():
+    entry = _entry(["04", "19", "27", "29", "30", "32"], ["01"])
+    grade = _graded("ssq", entry, SSQ_DRAW)
+
+    settled = settle_entry("ssq", grade, entry, SSQ_ISSUE_GRADES)
+
+    assert grade["grade_key"] == "2"
+    assert settled["amount"] is None
+    assert settled["amount_pending"] is True
+
+
+def test_settle_reports_a_losing_entry_with_its_cost_only():
+    entry = _entry(["01", "02", "03", "05", "06", "07"], ["01"])
+
+    settled = settle_entry("ssq", None, entry, SSQ_ISSUE_GRADES)
+
+    assert settled == {
+        "grade_key": None,
+        "grade_name": None,
+        "amount": None,
+        "amount_pending": False,
+        "cost": Decimal("2"),
+    }
+
+
+def test_dlt_add_on_ticket_costs_three_and_sums_both_rows():
+    entry = {**_entry(["01", "02", "03", "04", "05"], ["06", "07"]), "add_on": True}
+    grade = _graded("dlt", entry, DLT_DRAW)
+
+    settled = settle_entry("dlt", grade, entry, DLT_ISSUE_GRADES)
+
+    assert settled["cost"] == Decimal("3")
+    assert settled["amount"] == Decimal("18000000")
+    assert settled["amount_pending"] is False
+
+
+def test_dlt_add_on_pends_when_the_add_on_row_is_missing():
+    entry = {**_entry(["01", "02", "03", "04", "05"], ["06", "07"]), "add_on": True}
+    grade = _graded("dlt", entry, DLT_DRAW)
+    without_add_on = [row for row in DLT_ISSUE_GRADES if "(追加)" not in row["grade_key"]]
+
+    settled = settle_entry("dlt", grade, entry, without_add_on)
+
+    assert settled["amount"] is None
+    assert settled["amount_pending"] is True
+    assert settled["cost"] == Decimal("3")
+
+
+def test_dlt_add_on_does_not_change_the_lower_grades():
+    entry = {**_entry(["11", "12", "13", "14", "15"], ["06", "07"]), "add_on": True}
+    grade = _graded("dlt", entry, DLT_DRAW)
+
+    settled = settle_entry("dlt", grade, entry, DLT_ISSUE_GRADES)
+
+    assert grade["grade_key"] == "九等奖"
+    assert settled["amount"] == Decimal("5")
+    assert settled["cost"] == Decimal("3")
+
+
+def test_add_on_is_ignored_outside_the_sports_lottery():
+    entry = {**_entry(["04", "19", "27", "29", "30", "32"], ["13"]), "add_on": True}
+    grade = _graded("ssq", entry, SSQ_DRAW)
+
+    settled = settle_entry("ssq", grade, entry, SSQ_ISSUE_GRADES)
+
+    assert settled["cost"] == Decimal("2")
+    assert settled["amount"] == Decimal("10000000")
+
+
+def test_kl8_pays_the_amount_published_for_this_issue():
+    entry = _entry(["01", "02", "03"])
+    grade = _graded("kl8", entry, KL8_DRAW)
+
+    settled = settle_entry("kl8", grade, entry, KL8_ISSUE_GRADES)
+
+    assert settled["grade_key"] == "x3z3"
+    assert settled["amount"] == Decimal("52")
+
+
+def test_kl8_grade_missing_from_the_issue_table_is_not_a_win():
+    entry = _entry(["01", "77", "78"])
+    grade = _graded("kl8", entry, KL8_DRAW)
+
+    settled = settle_entry("kl8", grade, entry, KL8_ISSUE_GRADES)
+
+    assert grade["grade_key"] == "x3z1"
+    assert settled["grade_key"] is None
+    assert settled["grade_name"] is None
+    assert settled["amount"] is None
+    assert settled["amount_pending"] is False
+
+
+def test_three_d_direct_play_always_settles_at_the_fixed_amount():
+    entry = _entry(["1", "4", "2"], play_type="direct")
+    grade = _graded("3d", entry, D3_DRAW)
+
+    assert settle_entry("3d", grade, entry, THREE_D_ISSUE_GRADES)["amount"] == Decimal("1040")
+    # 当期表整个缺失时也走固定表
+    assert settle_entry("3d", grade, entry, [])["amount"] == Decimal("1040")
+
+
+# --- check_entries 整单 ---------------------------------------------------
+
+
+def test_check_entries_reports_draw_results_and_hand_checked_totals(prize_check_conn):
+    entries = [
+        _entry(["04", "19", "27", "29", "30", "32"], ["13"]),   # 一等奖 10000000
+        _entry(["01", "02", "03", "05", "06", "07"], ["01"]),   # 未中
+        _entry(["04", "19", "27", "29", "30", "33"], ["13"]),   # 三等奖，回退 3000
+    ]
+
+    report = check_entries("ssq", "2026067", entries, prize_check_conn)
+
+    assert report["game_key"] == "ssq"
+    assert report["issue"] == "2026067"
+    assert report["draw"] == {
+        "main_numbers": ["04", "19", "27", "29", "30", "32"],
+        "special_numbers": ["13"],
+        "draw_date": "2026-06-14",
+    }
+    assert [result["index"] for result in report["results"]] == [0, 1, 2]
+    assert report["results"][0]["grade_key"] == "1"
+    assert report["results"][1]["grade_key"] is None
+    assert report["results"][2]["amount"] == Decimal("3000")
+    assert report["totals"] == {
+        "cost": Decimal("6"),
+        "amount": Decimal("10003000"),
+        "net": Decimal("10002994"),
+        "winning_count": 2,
+        "pending_count": 0,
+    }
+
+
+def test_check_entries_keeps_pending_prizes_out_of_the_total(prize_check_conn):
+    entries = [
+        _entry(["04", "19", "27", "29", "30", "32"], ["01"]),   # 二等奖，当期无金额
+        _entry(["04", "19", "27", "29", "30", "33"], ["13"]),   # 三等奖 3000
+    ]
+
+    report = check_entries("ssq", "2026067", entries, prize_check_conn)
+
+    assert report["results"][0]["amount_pending"] is True
+    assert report["totals"] == {
+        "cost": Decimal("4"),
+        "amount": Decimal("3000"),
+        "net": Decimal("2996"),
+        "winning_count": 2,
+        "pending_count": 1,
+    }
+
+
+def test_check_entries_without_an_issue_uses_the_latest_draw(prize_check_conn):
+    report = check_entries("ssq", None, [_entry(["01", "02", "03", "05", "06", "07"], ["01"])], prize_check_conn)
+
+    assert report["issue"] == "2026067"
+
+
+def test_check_entries_rejects_an_unknown_issue(prize_check_conn):
+    with pytest.raises(DrawNotFoundError):
+        check_entries("ssq", "2026999", [], prize_check_conn)
+
+
+def test_check_entries_names_the_offending_line_in_the_error(prize_check_conn):
+    entries = [
+        _entry(["04", "19", "27", "29", "30", "32"], ["13"]),
+        _entry(["04", "19", "27", "29", "30"], ["13"]),
+    ]
+
+    with pytest.raises(ValueError) as error:
+        check_entries("ssq", "2026067", entries, prize_check_conn)
+
+    assert "第2注" in str(error.value)
+
+
+def test_check_entries_totals_are_zero_for_an_empty_basket(prize_check_conn):
+    report = check_entries("ssq", "2026067", [], prize_check_conn)
+
+    assert report["results"] == []
+    assert report["totals"] == {
+        "cost": Decimal("0"),
+        "amount": Decimal("0"),
+        "net": Decimal("0"),
+        "winning_count": 0,
+        "pending_count": 0,
+    }
