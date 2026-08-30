@@ -45,6 +45,8 @@ from .crawler import crawl_cwl_games
 from .config import PROJECT_ROOT, env_flag, quota_enabled
 from .data_health import build_data_health_report, build_public_freshness
 from .database import remote_database_enabled
+from .draw_routes import router as draw_router
+from .http_cache import public_cache
 from .personal import PersonalInput
 from .plan_routes import get_repository, router as plan_router
 from .predictor import PredictionEngine
@@ -430,7 +432,7 @@ def _frontend_game_payload(game: dict[str, Any], game_key: str) -> dict[str, Any
     }
 
 
-@app.get("/api/games")
+@app.get("/api/games", dependencies=[Depends(public_cache)])
 def list_games(
     repo: Annotated[LotteryRepository, Depends(get_repository)],
 ) -> dict[str, list[dict[str, Any]]]:
@@ -868,7 +870,7 @@ def review(
     return review_prediction(game, repo.recent_draws(game, limit=1), request.model_dump())
 
 
-@app.get("/api/analysis/{game_key}")
+@app.get("/api/analysis/{game_key}", dependencies=[Depends(public_cache)])
 def analysis(
     game_key: str,
     repo: Annotated[LotteryRepository, Depends(get_repository)],
@@ -990,7 +992,7 @@ def number_pool(
     )
 
 
-@app.get("/api/calendar")
+@app.get("/api/calendar", dependencies=[Depends(public_cache)])
 def calendar(
     repo: Annotated[LotteryRepository, Depends(get_repository)],
     today: str | None = None,
@@ -1003,6 +1005,7 @@ def calendar(
 
 
 app.include_router(plan_router)
+app.include_router(draw_router)
 app.include_router(workbench_router)
 app.include_router(tool_router)
 app.include_router(surface_router)
