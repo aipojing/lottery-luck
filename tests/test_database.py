@@ -133,7 +133,7 @@ def test_connect_database_uses_libsql_for_implicit_production_connection(monkeyp
     assert connection.row_factory is sqlite3.Row
 
 
-def test_remote_connection_adapts_tuple_rows_to_sqlite_row_api(monkeypatch):
+def test_unpooled_remote_connection_adapts_tuple_rows_to_sqlite_row_api(monkeypatch):
     raw_connection = FakeLibsqlConnection()
 
     class FakeLibsql:
@@ -143,6 +143,7 @@ def test_remote_connection_adapts_tuple_rows_to_sqlite_row_api(monkeypatch):
 
     monkeypatch.setenv("TURSO_DATABASE_URL", "libsql://lottery.turso.io")
     monkeypatch.setenv("TURSO_AUTH_TOKEN", "secret-token")
+    monkeypatch.setenv("LOTTERY_LUCK_DB_CONNECTION_REUSE", "false")
     monkeypatch.setattr(database, "_load_libsql", lambda: FakeLibsql)
 
     with database.connect_database() as connection:
@@ -185,7 +186,7 @@ def test_remote_cursor_iteration_supports_fetch_only_libsql_cursor():
     ]
 
 
-def test_remote_connection_context_manager_rolls_back_and_closes(monkeypatch):
+def test_unpooled_remote_connection_context_manager_rolls_back_and_closes(monkeypatch):
     raw_connection = FakeLibsqlConnection()
 
     class FakeLibsql:
@@ -195,6 +196,7 @@ def test_remote_connection_context_manager_rolls_back_and_closes(monkeypatch):
 
     monkeypatch.setenv("TURSO_DATABASE_URL", "libsql://lottery.turso.io")
     monkeypatch.setenv("TURSO_AUTH_TOKEN", "secret-token")
+    monkeypatch.setenv("LOTTERY_LUCK_DB_CONNECTION_REUSE", "false")
     monkeypatch.setattr(database, "_load_libsql", lambda: FakeLibsql)
 
     connection = database.connect_database()

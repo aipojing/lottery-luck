@@ -12,10 +12,16 @@ from .config import (
     LOCAL_RUNTIME_DB_PATH,
     TURSO_AUTH_TOKEN_ENV,
     TURSO_DATABASE_URL_ENV,
+    env_flag,
 )
+from .connection_pool import DEFAULT_MAX_IDLE_SECONDS, ConnectionPool
 
+CONNECTION_REUSE_ENV = "LOTTERY_LUCK_DB_CONNECTION_REUSE"
+CONNECTION_MAX_IDLE_ENV = "LOTTERY_LUCK_DB_CONNECTION_MAX_IDLE_SECONDS"
+DEFAULT_CONNECTION_MAX_IDLE_SECONDS = DEFAULT_MAX_IDLE_SECONDS
 
 _LOCAL_RUNTIME_LOCK = threading.Lock()
+_REMOTE_POOL = ConnectionPool()
 
 
 def _load_libsql():
@@ -185,6 +191,43 @@ class RemoteConnection:
         return getattr(self._connection, name)
 
 
+def connection_reuse_enabled() -> bool:
+    """Whether remote connections are kept alive between queries."""
+    return env_flag(CONNECTION_REUSE_ENV, True)
+
+
+def connection_max_idle_seconds() -> float:
+    """How long a pooled connection may sit unused before it is rebuilt."""
+    raw = os.environ.get(CONNECTION_MAX_IDLE_ENV)
+    if raw is None:
+        return DEFAULT_CONNECTION_MAX_IDLE_SECONDS
+    cleaned = raw.strip()
+    if not cleaned.isdigit():
+        return DEFAULT_CONNECTION_MAX_IDLE_SECONDS
+    return float(cleaned)
+
+
+def reset_connection_cache() -> None:
+    """Dispose every pooled remote connection (deploys, tests, credential swaps)."""
+    _REMOTE_POOL.reset()
+
+
+def _remote_credentials() -> tuple[str, str]:
+    url = os.environ[TURSO_DATABASE_URL_ENV].strip()
+    token = os.environ.get(TURSO_AUTH_TOKEN_ENV, "").strip()
+    if not token:
+        raise RuntimeError(
+            f"{TURSO_AUTH_TOKEN_ENV} is required when {TURSO_DATABASE_URL_ENV} is set"
+        )
+    return url, token
+
+
+def _open_remote_connection(url: str, token: str) -> RemoteConnection:
+    connection = RemoteConnection(_load_libsql().connect(database=url, auth_token=token))
+    connection.execute("PRAGMA foreign_keys = ON")
+    return connection
+
+
 def connect_database(db_path: Path | str | None = None) -> Any:
     if db_path is not None or not remote_database_enabled():
         target = Path(db_path) if db_path is not None else LOCAL_RUNTIME_DB_PATH
@@ -196,15 +239,14 @@ def connect_database(db_path: Path | str | None = None) -> Any:
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
-    url = os.environ[TURSO_DATABASE_URL_ENV].strip()
-    token = os.environ.get(TURSO_AUTH_TOKEN_ENV, "").strip()
-    if not token:
-        raise RuntimeError(
-            f"{TURSO_AUTH_TOKEN_ENV} is required when {TURSO_DATABASE_URL_ENV} is set"
-        )
-    connection = RemoteConnection(_load_libsql().connect(database=url, auth_token=token))
-    connection.execute("PRAGMA foreign_keys = ON")
-    return connection
+    url, token = _remote_credentials()
+    if not connection_reuse_enabled():
+        return _open_remote_connection(url, token)
+    return _REMOTE_POOL.acquire(
+        (url, token),
+        lambda: _open_remote_connection(url, token),
+        max_idle_seconds=connection_max_idle_seconds(),
+    )
 
 
 def _ensure_local_runtime_database(target: Path) -> None:
