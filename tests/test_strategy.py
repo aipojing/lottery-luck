@@ -1,5 +1,7 @@
 from decimal import Decimal as D
 
+import pytest
+
 from lottery_luck.strategy import (
     STRATEGY_PRESETS,
     backtest_strategy_lab,
@@ -175,3 +177,172 @@ def test_profit_summary_sums_pending_across_issues():
     s = profit_summary([_row("1", "2", "0", pending=2), _row("2", "2", "0", pending=3)])
 
     assert s["pending_total"] == 5
+
+
+# ===================== 回测接入奖级与盈亏（P0-4 Task 2）=====================
+
+
+def _ssq_history():
+    """Five older ssq draws; the backtest window is built on top of them."""
+    return [
+        {"issue": "2026005", "draw_date": "2026-06-15", "red_numbers": "02,07,13,20,25,30", "blue_number": "05"},
+        {"issue": "2026004", "draw_date": "2026-06-13", "red_numbers": "01,06,14,21,26,31", "blue_number": "09"},
+        {"issue": "2026003", "draw_date": "2026-06-11", "red_numbers": "04,11,15,22,27,33", "blue_number": "12"},
+        {"issue": "2026002", "draw_date": "2026-06-09", "red_numbers": "03,08,17,23,28,32", "blue_number": "03"},
+        {"issue": "2026001", "draw_date": "2026-06-07", "red_numbers": "05,09,16,24,29,31", "blue_number": "07"},
+    ]
+
+
+def _strategy_pick(history, count=1):
+    """The very ticket the backtest will generate for the newest issue."""
+    generated = generate_strategy_candidates(
+        "ssq",
+        history,
+        {"preset": "balanced", "candidate_count": count, "conditions": {}},
+    )
+    return generated["candidates"]
+
+
+def _target_draw(issue, red_numbers, blue_number, grades=None):
+    draw = {
+        "issue": issue,
+        "draw_date": "2026-06-17",
+        "red_numbers": red_numbers,
+        "blue_number": blue_number,
+    }
+    if grades is not None:
+        draw["grades"] = grades
+    return draw
+
+
+def _sixth_prize_fixture():
+    """Blue matches, reds miss entirely → 六等奖 (5 元 fixed)."""
+    history = _ssq_history()
+    pick = _strategy_pick(history)[0]
+    misses = [f"{n:02d}" for n in range(1, 34) if n not in pick["main"]][:6]
+    target = _target_draw("2026006", ",".join(misses), f"{pick['special'][0]:02d}")
+    return [target, *history]
+
+
+def test_backtest_settles_every_issue_into_money():
+    result = backtest_strategy_lab("ssq", _sixth_prize_fixture(), {"window": 100})
+
+    assert result["tested_draws"] == 5
+    assert result["profit"]["total_cost"] == "10"
+    assert "六等奖" in result["profit"]["grade_histogram"]
+    assert result["per_issue_count"] == 1
+
+
+def test_backtest_reports_a_baseline_profit_with_the_same_shape():
+    result = backtest_strategy_lab("ssq", _sixth_prize_fixture(), {"window": 100})
+
+    assert set(result["baseline_profit"]) == set(result["profit"])
+    assert result["baseline_profit"]["total_cost"] == "10"
+
+
+def test_backtest_rows_report_the_grade_and_the_money_back():
+    result = backtest_strategy_lab("ssq", _sixth_prize_fixture(), {"window": 100})
+
+    newest = result["rows"][0]
+    assert newest["grade_name"] == "六等奖"
+    assert newest["returned"] == "5"
+    assert newest["entries"][0]["grade_name"] == "六等奖"
+    assert newest["entries"][0]["returned"] == "5"
+    assert all("grade_name" in row and "returned" in row for row in result["rows"])
+
+
+def test_backtest_uses_the_real_floating_prize_of_that_issue():
+    history = _ssq_history()
+    pick = _strategy_pick(history)[0]
+    grades = [
+        {"grade_key": "1", "grade_name": "一等奖", "winners": 3, "single_amount": D("7654321")},
+        {"grade_key": "2", "grade_name": "二等奖", "winners": 88, "single_amount": D("123456")},
+    ]
+    target = _target_draw(
+        "2026006",
+        ",".join(f"{n:02d}" for n in pick["main"]),
+        f"{pick['special'][0]:02d}",
+        grades=grades,
+    )
+
+    result = backtest_strategy_lab("ssq", [target, *history], {"window": 100})
+
+    newest = result["rows"][0]
+    assert newest["grade_name"] == "一等奖"
+    # 当期真实开奖的单注奖金，不是固定表也不是估值
+    assert newest["returned"] == "7654321"
+    assert result["profit"]["total_return"].startswith("7654321")
+
+
+def test_backtest_falls_back_to_the_fixed_table_without_issue_grades():
+    result = backtest_strategy_lab("ssq", _sixth_prize_fixture(), {"window": 100})
+
+    assert result["rows"][0]["returned"] == "5"
+
+
+def test_backtest_scales_cost_with_per_issue_count():
+    result = backtest_strategy_lab(
+        "ssq", _sixth_prize_fixture(), {"window": 100, "per_issue_count": 5}
+    )
+
+    assert result["per_issue_count"] == 5
+    assert result["profit"]["total_cost"] == "50"
+    assert result["baseline_profit"]["total_cost"] == "50"
+    assert len(result["rows"][0]["entries"]) == 5
+
+
+@pytest.mark.parametrize(("requested", "expected"), [(1, 1), (10, 10), (0, 1), (11, 10), (None, 1)])
+def test_backtest_clamps_per_issue_count(requested, expected):
+    result = backtest_strategy_lab(
+        "ssq", _sixth_prize_fixture(), {"window": 100, "per_issue_count": requested}
+    )
+
+    assert result["per_issue_count"] == expected
+
+
+def test_backtest_keeps_every_legacy_field():
+    legacy_keys = {
+        "game_key", "preset", "strategy_name", "conditions", "tested_draws",
+        "average_main_hits", "max_main_hits", "baseline_average_main_hits",
+        "baseline_max_main_hits", "hit_distribution", "rows", "disclaimer",
+    }
+    result = backtest_strategy_lab("ssq", _sixth_prize_fixture(), {"window": 100})
+
+    assert legacy_keys <= set(result)
+    legacy_row_keys = {
+        "issue", "draw_date", "actual", "candidate", "baseline_candidate",
+        "main_hits", "special_hits", "baseline_main_hits", "baseline_special_hits",
+    }
+    assert legacy_row_keys <= set(result["rows"][0])
+
+
+def test_backtest_is_deterministic():
+    first = backtest_strategy_lab("ssq", _sixth_prize_fixture(), {"window": 100})
+    second = backtest_strategy_lab("ssq", _sixth_prize_fixture(), {"window": 100})
+
+    assert first == second
+
+
+def test_digit_games_are_backtested_as_the_direct_play():
+    draws = [
+        {"issue": f"20261{index:02d}", "draw_date": "2026-06-17", "red_numbers": "1,2,3", "blue_number": ""}
+        for index in range(6)
+    ]
+
+    result = backtest_strategy_lab("3d", draws, {"window": 100})
+
+    assert result["settle_note"] == "3d/pl3 按直选口径回测"
+
+
+def test_lottery_games_have_no_settle_note():
+    result = backtest_strategy_lab("ssq", _sixth_prize_fixture(), {"window": 100})
+
+    assert "settle_note" not in result
+
+
+def test_compare_ranks_presets_by_net_profit():
+    payload = compare_strategy_presets("ssq", _sixth_prize_fixture(), {"window": 100})
+
+    nets = [D(row["profit"]["net"]) for row in payload["strategies"]]
+    assert nets == sorted(nets, reverse=True)
+    assert all("profit" in row for row in payload["strategies"])

@@ -1,4 +1,5 @@
 import threading
+from decimal import Decimal
 
 import pytest
 
@@ -13,6 +14,7 @@ from lottery_luck.repository import (
     draw_detail_row,
     draws_page,
     prize_grade_rows,
+    recent_draws_with_grades,
 )
 from lottery_luck.config import DB_PATH
 from lottery_luck.data_health import ensure_crawl_logs_table, record_crawl_log
@@ -709,3 +711,36 @@ def test_adjacent_issues_reports_none_at_both_ends(tmp_path):
     assert adjacent_issues(connection, "ssq", "2026065")["next_issue"] == "2026066"
     assert adjacent_issues(connection, "ssq", "2026067")["next_issue"] is None
     assert adjacent_issues(connection, "ssq", "2026067")["prev_issue"] == "2026066"
+
+
+def test_recent_draws_with_grades_attaches_the_prizes_of_each_issue(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    rows = recent_draws_with_grades(connection, "ssq", limit=10)
+
+    newest = rows[0]
+    assert newest["issue"] == "2026067"
+    assert [grade["grade_key"] for grade in newest["grades"]] == ["1", "2", "10"]
+    assert newest["grades"][0]["single_amount"] == Decimal("10000000")
+    # 没有奖级行的期照样带一个空列表，不是缺字段
+    assert rows[1]["grades"] == []
+
+
+def test_recent_draws_with_grades_keeps_the_legacy_row_shape(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    row = recent_draws_with_grades(connection, "ssq", limit=1)[0]
+
+    assert set(row) == {
+        "game_key", "game_name", "issue", "draw_date", "week", "red_numbers",
+        "blue_number", "sales", "pool_money", "content", "grades",
+    }
+
+
+def test_recent_draws_with_grades_limits_the_extra_read(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    rows = recent_draws_with_grades(connection, "ssq", limit=10, grades_limit=1)
+
+    assert "grades" in rows[0]
+    assert all("grades" not in row for row in rows[1:])

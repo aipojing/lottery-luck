@@ -4,6 +4,7 @@ from typing import Any, Callable
 
 from .database import connect_database
 from . import plans as plan_store
+from .draw_detail import normalized_grades
 from .data_health import (
     recent_crawl_logs as read_recent_crawl_logs,
     recent_crawl_logs_by_game as read_recent_crawl_logs_by_game,
@@ -31,6 +32,9 @@ DRAW_COLUMNS = "game_key, game_name, issue, draw_date, week, red_numbers, blue_n
 # The draw detail page needs three more columns, so it gets its own list.
 DRAW_DETAIL_COLUMNS = DRAW_COLUMNS + ", prizegrades_json, details_url, video_url"
 PRIZE_GRADE_COLUMNS = "grade_index, grade_type, type_num, type_money"
+# Columns only the detail page needs; callers of the graded reader get the
+# familiar DRAW_COLUMNS shape plus "grades".
+DETAIL_ONLY_COLUMNS = ("prizegrades_json", "details_url", "video_url")
 
 
 class PlanLifecycleError(Exception):
@@ -114,6 +118,21 @@ class LotteryRepository:
         """
         with self._connect() as connection:
             return [dict(row) for row in connection.execute(sql, (game_key, limit))]
+
+    def recent_draws_with_grades(
+        self,
+        game_key: str,
+        limit: int = 100,
+        *,
+        grades_limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            return recent_draws_with_grades(
+                connection,
+                game_key,
+                limit=limit,
+                grades_limit=grades_limit,
+            )
 
     def draw_by_issue(self, game_key: str, issue: str) -> dict[str, Any] | None:
         with self._connect() as connection:
@@ -732,3 +751,67 @@ def adjacent_issues(
         "prev_issue": None if previous_row is None else str(previous_row["issue"]),
         "next_issue": None if next_row is None else str(next_row["issue"]),
     }
+
+
+def recent_draws_with_grades(
+    connection: sqlite3.Connection,
+    game_key: str,
+    limit: int = 100,
+    *,
+    grades_limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """``recent_draws`` rows plus each issue's normalized prize grades.
+
+    The backtest settles real money against the prizes a draw actually paid, so
+    it needs the grades alongside the numbers. ``grades_limit`` keeps the extra
+    read proportional to the tested window instead of the whole history buffer;
+    rows past it come back without a ``grades`` key.
+    """
+    sql = f"""
+    SELECT {DRAW_DETAIL_COLUMNS}
+    FROM draws
+    WHERE game_key = ?
+    ORDER BY draw_date DESC, issue DESC
+    LIMIT ?
+    """
+    rows = [dict(row) for row in connection.execute(sql, (game_key, limit))]
+    graded = rows if grades_limit is None else rows[:grades_limit]
+    prize_rows = _prize_rows_by_issue(
+        connection,
+        game_key,
+        [str(row["issue"]) for row in graded],
+    )
+    graded_issues = {str(row["issue"]) for row in graded}
+    result = []
+    for row in rows:
+        issue = str(row["issue"])
+        draw = {key: value for key, value in row.items() if key not in DETAIL_ONLY_COLUMNS}
+        if issue in graded_issues:
+            draw["grades"] = normalized_grades(
+                game_key,
+                prize_rows.get(issue, []),
+                row.get("prizegrades_json"),
+            )
+        result.append(draw)
+    return result
+
+
+def _prize_rows_by_issue(
+    connection: sqlite3.Connection,
+    game_key: str,
+    issues: list[str],
+) -> dict[str, list[dict[str, Any]]]:
+    """All prize grade rows for many issues in one round trip."""
+    if not issues:
+        return {}
+    placeholders = ",".join("?" for _ in issues)
+    sql = f"""
+    SELECT issue, {PRIZE_GRADE_COLUMNS}
+    FROM prizegrades
+    WHERE game_key = ? AND issue IN ({placeholders})
+    ORDER BY issue, CAST(grade_index AS INTEGER) ASC
+    """
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in connection.execute(sql, (game_key, *issues)):
+        grouped.setdefault(str(row["issue"]), []).append(dict(row))
+    return grouped

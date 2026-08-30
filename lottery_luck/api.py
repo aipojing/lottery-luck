@@ -56,6 +56,7 @@ from .rules import FRONTEND_GAME_KEYS, GAME_RULES
 from .settings import get_settings
 from .sports_crawler import crawl_sports_games
 from .strategy import (
+    MAX_PER_ISSUE_COUNT as MAX_BACKTEST_PER_ISSUE_COUNT,
     backtest_strategy_lab,
     compare_strategy_presets,
     generate_strategy_candidates,
@@ -250,12 +251,14 @@ class StrategyRequest(BaseModel):
     preset: str = "balanced"
     candidate_count: int = 5
     window: int = 100
+    per_issue_count: int = Field(default=1, ge=1, le=MAX_BACKTEST_PER_ISSUE_COUNT)
     conditions: dict[str, Any] = Field(default_factory=dict)
 
 
 class StrategyCompareRequest(BaseModel):
     window: int = 100
     candidate_count: int = 1
+    per_issue_count: int = Field(default=1, ge=1, le=MAX_BACKTEST_PER_ISSUE_COUNT)
     conditions: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -959,7 +962,11 @@ def strategy_backtest(
     game = _require_supported_game(game_key)
     return backtest_strategy_lab(
         game,
-        repo.recent_draws(game, limit=max(request.window + 160, 220)),
+        repo.recent_draws_with_grades(
+            game,
+            limit=max(request.window + 160, 220),
+            grades_limit=request.window,
+        ),
         request.model_dump(),
     )
 
@@ -973,7 +980,11 @@ def strategy_compare(
     game = _require_supported_game(game_key)
     return compare_strategy_presets(
         game,
-        repo.recent_draws(game, limit=max(request.window + 160, 220)),
+        repo.recent_draws_with_grades(
+            game,
+            limit=max(request.window + 160, 220),
+            grades_limit=request.window,
+        ),
         request.model_dump(),
     )
 

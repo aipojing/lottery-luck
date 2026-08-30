@@ -3141,7 +3141,72 @@ def test_strategy_compare_endpoint_returns_preset_rows():
     assert response.status_code == 200
     payload = response.json()
     assert len(payload["strategies"]) == 3
-    assert payload["strategies"][0]["average_main_hits"] >= payload["strategies"][-1]["average_main_hits"]
+    # 排序口径已从平均命中改为净盈亏（P0-4）；平均命中字段仍然保留。
+    nets = [float(row["profit"]["net"]) for row in payload["strategies"]]
+    assert nets == sorted(nets, reverse=True)
+    assert all("average_main_hits" in row for row in payload["strategies"])
+
+
+@pytest.mark.parametrize("per_issue_count", [1, 10])
+def test_strategy_backtest_accepts_the_per_issue_count_bounds(per_issue_count):
+    response = client.post(
+        "/api/strategy/ssq/backtest",
+        json={"preset": "balanced", "window": 5, "per_issue_count": per_issue_count},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["per_issue_count"] == per_issue_count
+    assert payload["profit"]["total_cost"] == str(5 * 2 * per_issue_count)
+
+
+@pytest.mark.parametrize("per_issue_count", [0, 11])
+def test_strategy_backtest_rejects_an_out_of_range_per_issue_count(per_issue_count):
+    response = client.post(
+        "/api/strategy/ssq/backtest",
+        json={"preset": "balanced", "window": 5, "per_issue_count": per_issue_count},
+    )
+
+    assert response.status_code == 422
+
+
+def test_strategy_backtest_reports_a_profit_account_and_an_equity_curve():
+    response = client.post(
+        "/api/strategy/ssq/backtest",
+        json={"preset": "balanced", "window": 5},
+    )
+
+    payload = response.json()
+    profit = payload["profit"]
+    assert set(profit) == {
+        "total_cost", "total_return", "net", "roi", "max_drawdown",
+        "longest_losing_streak", "pending_total", "equity_curve", "grade_histogram",
+    }
+    assert [point["issue"] for point in profit["equity_curve"]] == [
+        row["issue"] for row in reversed(payload["rows"])
+    ]
+    assert set(payload["baseline_profit"]) == set(profit)
+    assert "settle_note" not in payload
+
+
+def test_strategy_backtest_marks_digit_games_as_direct_play_only():
+    response = client.post(
+        "/api/strategy/3d/backtest",
+        json={"preset": "balanced", "window": 5},
+    )
+
+    assert response.json()["settle_note"] == "3d/pl3 按直选口径回测"
+
+
+def test_strategy_compare_ranks_by_net_profit():
+    response = client.post(
+        "/api/strategy/ssq/compare",
+        json={"window": 5},
+    )
+
+    payload = response.json()
+    nets = [float(row["profit"]["net"]) for row in payload["strategies"]]
+    assert nets == sorted(nets, reverse=True)
 
 
 def test_number_pool_endpoint_analyzes_user_numbers():

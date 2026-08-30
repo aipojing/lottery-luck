@@ -5,10 +5,17 @@ from decimal import Decimal
 from typing import Any
 
 from .analysis import filter_candidates
+from .prize_check import grade_for, settle_entry
 from .rules import GAME_RULES, parse_numbers
 
 ZERO = Decimal("0")
 ROI_DECIMALS = 4
+
+# 回测每期最多 10 注，与前端「每期注数」输入一致。
+MAX_PER_ISSUE_COUNT = 10
+# 组选不进回测：篮子里的组选包号是另一种票，混进来会让成本口径失真。
+BACKTEST_PLAY_TYPES = {"3d": "direct", "pl3": "direct"}
+SETTLE_NOTE = "3d/pl3 按直选口径回测"
 
 
 STRATEGY_PRESETS: dict[str, dict[str, Any]] = {
@@ -104,28 +111,43 @@ def backtest_strategy_lab(
 ) -> dict[str, Any]:
     game = _require_game(game_key)
     normalized = _normalize_strategy_request(game, request)
+    per_issue_count = normalized["per_issue_count"]
     parsed_draws = [_parse_draw(game, draw) for draw in draws]
     test_count = min(normalized["window"], max(0, len(parsed_draws) - 1))
     rows = []
+    strategy_ledger = []
+    baseline_ledger = []
+    grade_counts: Counter[str] = Counter()
+    baseline_grade_counts: Counter[str] = Counter()
 
     for index in range(test_count):
         target = parsed_draws[index]
         history_rows = draws[index + 1 :]
+        issue_grades = _issue_grades(draws[index])
         generated = generate_strategy_candidates(
             game,
             history_rows,
             {
                 "preset": normalized["preset"],
-                "candidate_count": 1,
+                "candidate_count": per_issue_count,
                 "conditions": normalized["custom_conditions"],
             },
         )
-        candidate = generated["candidates"][0] if generated["candidates"] else {"main": [], "special": []}
-        baseline_candidate = _baseline_candidates(game, history_rows, 1, seed_text=target["issue"])[0]
-        main_hits = len(set(candidate["main"]) & set(target["main"]))
-        special_hits = len(set(candidate.get("special", [])) & set(target["special"]))
-        baseline_main_hits = len(set(baseline_candidate["main"]) & set(target["main"]))
-        baseline_special_hits = len(set(baseline_candidate.get("special", [])) & set(target["special"]))
+        candidates = generated["candidates"][:per_issue_count] or [{"main": [], "special": []}]
+        baseline_candidates = _baseline_candidates(
+            game, history_rows, per_issue_count, seed_text=target["issue"]
+        )
+        candidate = candidates[0]
+        baseline_candidate = baseline_candidates[0]
+
+        settled = _settle_candidates(game, candidates, target, issue_grades)
+        baseline_settled = _settle_candidates(game, baseline_candidates, target, issue_grades)
+        strategy_ledger.append(_ledger_row(target["issue"], settled))
+        baseline_ledger.append(_ledger_row(target["issue"], baseline_settled))
+        grade_counts.update(_won_grade_names(settled))
+        baseline_grade_counts.update(_won_grade_names(baseline_settled))
+        best = _best_settled(settled)
+
         rows.append(
             {
                 "issue": target["issue"],
@@ -133,28 +155,125 @@ def backtest_strategy_lab(
                 "actual": {"main": target["main"], "special": target["special"]},
                 "candidate": {"main": candidate["main"], "special": candidate.get("special", [])},
                 "baseline_candidate": baseline_candidate,
-                "main_hits": main_hits,
-                "special_hits": special_hits,
-                "baseline_main_hits": baseline_main_hits,
-                "baseline_special_hits": baseline_special_hits,
+                "main_hits": len(set(candidate["main"]) & set(target["main"])),
+                "special_hits": len(set(candidate.get("special", [])) & set(target["special"])),
+                "baseline_main_hits": len(set(baseline_candidate["main"]) & set(target["main"])),
+                "baseline_special_hits": len(
+                    set(baseline_candidate.get("special", [])) & set(target["special"])
+                ),
+                "grade_name": best["grade_name"] if best else None,
+                "returned": str(_returned(settled)),
+                "entries": [_entry_row(item) for item in settled],
             }
         )
 
     average = _average(row["main_hits"] for row in rows)
     baseline_average = _average(row["baseline_main_hits"] for row in rows)
-    return {
+    # 盈亏曲线按期号升序，逐期明细按期号降序，两者共用同一批结算结果。
+    payload = {
         "game_key": game,
         "preset": normalized["preset"],
         "strategy_name": normalized["label"],
         "conditions": normalized["conditions"],
         "tested_draws": len(rows),
+        "per_issue_count": per_issue_count,
         "average_main_hits": round(average, 2),
         "max_main_hits": max((row["main_hits"] for row in rows), default=0),
         "baseline_average_main_hits": round(baseline_average, 2),
         "baseline_max_main_hits": max((row["baseline_main_hits"] for row in rows), default=0),
         "hit_distribution": _hit_distribution(rows),
+        "profit": _serialized_profit(list(reversed(strategy_ledger)), grade_counts),
+        "baseline_profit": _serialized_profit(list(reversed(baseline_ledger)), baseline_grade_counts),
         "rows": rows[:20],
         "disclaimer": "策略回测只说明历史样本表现，不代表未来结果。",
+    }
+    if game in BACKTEST_PLAY_TYPES:
+        payload["settle_note"] = SETTLE_NOTE
+    return payload
+
+
+def _issue_grades(draw: dict[str, Any]) -> list[dict[str, Any]]:
+    """Prize grades of that issue, when the caller attached them to the draw row."""
+    grades = draw.get("grades")
+    return list(grades) if isinstance(grades, list) else []
+
+
+def _settle_candidates(
+    game_key: str,
+    candidates: list[dict[str, Any]],
+    target: dict[str, Any],
+    issue_grades: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    play_type = BACKTEST_PLAY_TYPES.get(game_key)
+    draw = {"main_numbers": target["main"], "special_numbers": target["special"]}
+    settled = []
+    for candidate in candidates:
+        entry = {
+            "main": list(candidate.get("main") or []),
+            "special": list(candidate.get("special") or []),
+            "play_type": play_type,
+        }
+        try:
+            grade = grade_for(game_key, entry, draw)
+        except ValueError:
+            # 条件太紧时可能生成不出合规号码，这一注不计成本也不计回收。
+            continue
+        settled.append({**settle_entry(game_key, grade, entry, issue_grades), **entry})
+    return settled
+
+
+def _ledger_row(issue: str, settled: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "issue": issue,
+        "cost": sum((item["cost"] for item in settled), ZERO),
+        "returned": _returned(settled),
+        "pending_count": sum(1 for item in settled if item["amount_pending"]),
+    }
+
+
+def _returned(settled: list[dict[str, Any]]) -> Decimal:
+    return sum((item["amount"] for item in settled if item["amount"] is not None), ZERO)
+
+
+def _won_grade_names(settled: list[dict[str, Any]]) -> list[str]:
+    return [item["grade_name"] for item in settled if item["grade_key"] is not None]
+
+
+def _best_settled(settled: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The ticket that decides the row's headline grade: the best paying winner."""
+    if not settled:
+        return None
+    best = max(settled, key=lambda item: (item["grade_key"] is not None, item["amount"] or ZERO))
+    return best if best["grade_key"] is not None else None
+
+
+def _entry_row(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "main": list(item["main"]),
+        "special": list(item["special"]),
+        "grade_name": item["grade_name"],
+        "returned": str(item["amount"] if item["amount"] is not None else ZERO),
+    }
+
+
+def _serialized_profit(
+    ledger: list[dict[str, Any]],
+    grade_counts: Counter[str],
+) -> dict[str, Any]:
+    summary = profit_summary(ledger)
+    return {
+        "total_cost": str(summary["total_cost"]),
+        "total_return": str(summary["total_return"]),
+        "net": str(summary["net"]),
+        "roi": summary["roi"],
+        "max_drawdown": str(summary["max_drawdown"]),
+        "longest_losing_streak": summary["longest_losing_streak"],
+        "pending_total": summary["pending_total"],
+        "equity_curve": [
+            {"issue": point["issue"], "net": str(point["net"])}
+            for point in summary["equity_curve"]
+        ],
+        "grade_histogram": dict(grade_counts),
     }
 
 
@@ -174,6 +293,7 @@ def compare_strategy_presets(
                 "preset": preset,
                 "window": request.get("window"),
                 "candidate_count": request.get("candidate_count", 1),
+                "per_issue_count": request.get("per_issue_count"),
                 "conditions": request.get("conditions") or {},
             },
         )
@@ -186,9 +306,14 @@ def compare_strategy_presets(
                 "max_main_hits": result["max_main_hits"],
                 "baseline_average_main_hits": result["baseline_average_main_hits"],
                 "hit_distribution": result["hit_distribution"],
+                "profit": result["profit"],
+                "baseline_profit": result["baseline_profit"],
             }
         )
-    rows.sort(key=lambda row: (-row["average_main_hits"], -row["max_main_hits"], row["preset"]))
+    # 排序口径跟着回测一起换成净盈亏：命中个数不区分奖级，钱区分。
+    rows.sort(
+        key=lambda row: (-Decimal(row["profit"]["net"]), -row["max_main_hits"], row["preset"])
+    )
     return {
         "game_key": game,
         "window": _bounded_int(request.get("window"), 100, 1, 300),
@@ -216,6 +341,9 @@ def _normalize_strategy_request(game_key: str, request: dict[str, Any] | None) -
         "label": preset["label"],
         "description": preset["description"],
         "candidate_count": candidate_count,
+        "per_issue_count": _bounded_int(
+            request.get("per_issue_count"), 1, 1, MAX_PER_ISSUE_COUNT
+        ),
         "window": _bounded_int(request.get("window"), 100, 1, 300),
         "conditions": conditions,
         "custom_conditions": custom_conditions,
