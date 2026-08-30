@@ -23,6 +23,7 @@
 | P2-13 | 快乐8 玩法奖金表 | 每种「选N」的奖级表展示（读当期 prizegrades 动态渲染，禁止写死金额）+ 按玩法的历史命中模拟 | P0-2 |
 | P2-14 | 死代码清理 | 删除前端零调用的 5 个路由（`/api/filter/{game}`、`/api/backtest/{game}`、`/api/backtest/{game}/compare`、`/api/number-pool/{game}/analyze`、`/api/3d/filter`）及其测试；删除 `web/analysis.js` 的 `renderAnalysisShape()` 死函数；修正 `number_tools.py` 工具清单与 `surface_config.py` `COMMON_TOOLS` 不一致 | — |
 | P2-15 | 号码篮导入与打票导出 | 粘贴/CSV 导入号码篮；导出适配投注站打票的纯文本格式 | P0-3 |
+| P2-16 | 选号工具埋点接线（可选） | `web/tools.js` 目前不发任何事件（`tools.html` 未引入 product-client.js）；如需选号工具使用数据，需接 `tool_opened`/`tool_result_generated` 并复核隐私文档。`product_events` 的 `check` 枚举已预留。**开卡前提：用户明确表示需要这份数据** | P0-3 |
 
 ## 调研卡（产出是文档，不是代码）
 

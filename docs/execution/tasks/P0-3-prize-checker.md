@@ -178,6 +178,29 @@ Decimal 序列化为字符串；未中注 `grade_key/grade_name/amount` 为 null
 
 - [ ] **Step 1:** 失败测试 → **Step 2:** 实现 → **Step 3:** 全量 pytest 绿 → **Step 4:** `cd frontend && npm run sync:legacy` 提交两目录 → **Step 5:** commit `feat: 中奖核对埋点与文档`
 
+## 执行后修订（2026-08-30 规划者裁定，随 P0-4 会话一并执行）
+
+本卡已由执行者完成（提交 77bf6de…4e94802）。裁定如下：
+
+**超范围申报八项全部接受，成为正式约定：**
+- `draw_routes.py` 内第二个 `APIRouter`（prize-check 前缀不同，同模块合理）。
+- `LotteryRepository.check_entries()` 薄封装 + 延迟 import 防循环依赖（备注：延迟 import 是权宜，若后续再出现环，优先考虑把被依赖的查询函数下沉成独立模块，而不是继续加延迟 import）。
+- `number_tools.parse_ticket_lines()` 公开复用；粘贴解析在服务端完成，接口契约正式包含 `text` / `add_on` / `invalid_lines` 字段。
+- `surface_config.COMMON_TOOLS` 加 `check`；`tools.css` 的 `.check-*` 样式块；`submitTool` 兼容字符串 `detail`；两条既有测试工具卡数 7→8。
+
+**埋点裁定（未决问题 1）：不接线。** 读码结论正确——`web/tools.js` 从不发事件，给选号工具接埋点是新增采集链路，不属于本卡。`product_events` 里的 `check` 枚举与 README「9 个工具」描述**保留**（白名单是上限，不是发送承诺）。接线做成 backlog 可选卡 P2-16，默认不做。
+
+**prize_check.py 463 行（未决问题 3）：不拆。** 判定+结算同属一个领域，内聚优先；800 行是硬上限，P0-4 改造若把它推近 800，届时把结算层拆出 `prize_settlement.py`。
+
+**P0-3.1 修正（必做）：粘贴来源回带玩法。**
+- 修法：`check_entries` 把每注归一化后的 `play_type` 写进 `results[i].play_type`（号码篮来源原样回传，粘贴来源回传服务端解析结果）；前端明细表「玩法」列改用响应里的该字段。
+- 测试：路由测试断言 `text` 来源的 `results[0].play_type` 为归一值；前端行为测试断言粘贴来源玩法列不是 `—`。
+
+**P0-3.2 修正（必做）：两条既有前端测试竞态。**
+- 对象：`test_stale_prediction_response_does_not_overwrite_switched_game_or_history`、`test_research_data_url_is_canonical_and_invalid_route_notice_survives_game_load`。
+- 修法：把「点击后立刻断言」改为 Playwright 显式等待（`expect(...)` 自带轮询或 `page.wait_for_function`），只改测试不改产品代码；若显式等待后仍失败，说明是产品级竞态，停下来报告。
+- 验收：两条测试各用 shell 循环连跑 5 次全绿，随后全量一次绿。
+
 ## 验收清单
 
 - [ ] 用库内真实一期 ssq 手工构造 5 注（一等/三等/六等/未中/粘贴格式错误各一），页面结果与手算一致，错误注有行级提示。
