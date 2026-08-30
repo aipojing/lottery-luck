@@ -27,6 +27,10 @@ from .write_limits import (
 
 
 DRAW_COLUMNS = "game_key, game_name, issue, draw_date, week, red_numbers, blue_number, sales, pool_money, content"
+# DRAW_COLUMNS stays as it is: several callers unpack exactly those columns.
+# The draw detail page needs three more columns, so it gets its own list.
+DRAW_DETAIL_COLUMNS = DRAW_COLUMNS + ", prizegrades_json, details_url, video_url"
+PRIZE_GRADE_COLUMNS = "grade_index, grade_type, type_num, type_money"
 
 
 class PlanLifecycleError(Exception):
@@ -555,6 +559,33 @@ class LotteryRepository:
                     connection.rollback()
                 raise
 
+    def draws_page(
+        self,
+        game_key: str,
+        *,
+        before_issue: str | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            return draws_page(
+                connection,
+                game_key,
+                before_issue=before_issue,
+                limit=limit,
+            )
+
+    def draw_detail(self, game_key: str, issue: str) -> dict[str, Any] | None:
+        """One round trip for everything the draw detail page renders."""
+        with self._connect() as connection:
+            draw = draw_detail_row(connection, game_key, issue)
+            if draw is None:
+                return None
+            return {
+                "draw": draw,
+                "prize_rows": prize_grade_rows(connection, game_key, issue),
+                **adjacent_issues(connection, game_key, issue),
+            }
+
     def record_product_event(
         self,
         *,
@@ -599,3 +630,92 @@ def _latest_draw(
     """
     row = connection.execute(sql, (game_key,)).fetchone()
     return None if row is None else dict(row)
+
+
+def draws_page(
+    connection: sqlite3.Connection,
+    game_key: str,
+    before_issue: str | None = None,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Draws for one game, newest issue first, optionally older than an issue.
+
+    Issues are compared as integers: the stored values are zero padded strings
+    whose lexical order breaks as soon as the padding width changes.
+    """
+    conditions = ["game_key = ?"]
+    parameters: list[Any] = [game_key]
+    if before_issue:
+        conditions.append("CAST(issue AS INTEGER) < CAST(? AS INTEGER)")
+        parameters.append(before_issue)
+    parameters.append(limit)
+    sql = f"""
+    SELECT {DRAW_COLUMNS}
+    FROM draws
+    WHERE {" AND ".join(conditions)}
+    ORDER BY CAST(issue AS INTEGER) DESC
+    LIMIT ?
+    """
+    return [dict(row) for row in connection.execute(sql, tuple(parameters))]
+
+
+def draw_detail_row(
+    connection: sqlite3.Connection,
+    game_key: str,
+    issue: str,
+) -> dict[str, Any] | None:
+    sql = f"""
+    SELECT {DRAW_DETAIL_COLUMNS}
+    FROM draws
+    WHERE game_key = ? AND issue = ?
+    LIMIT 1
+    """
+    row = connection.execute(sql, (game_key, issue)).fetchone()
+    return None if row is None else dict(row)
+
+
+def prize_grade_rows(
+    connection: sqlite3.Connection,
+    game_key: str,
+    issue: str,
+) -> list[dict[str, Any]]:
+    """Prize grade rows of one draw, ordered by numeric grade index."""
+    sql = f"""
+    SELECT {PRIZE_GRADE_COLUMNS}
+    FROM prizegrades
+    WHERE game_key = ? AND issue = ?
+    ORDER BY CAST(grade_index AS INTEGER) ASC
+    """
+    return [dict(row) for row in connection.execute(sql, (game_key, issue))]
+
+
+def adjacent_issues(
+    connection: sqlite3.Connection,
+    game_key: str,
+    issue: str,
+) -> dict[str, str | None]:
+    """The issue just before and just after ``issue`` on the issue number line."""
+    previous_row = connection.execute(
+        """
+        SELECT issue
+        FROM draws
+        WHERE game_key = ? AND CAST(issue AS INTEGER) < CAST(? AS INTEGER)
+        ORDER BY CAST(issue AS INTEGER) DESC
+        LIMIT 1
+        """,
+        (game_key, issue),
+    ).fetchone()
+    next_row = connection.execute(
+        """
+        SELECT issue
+        FROM draws
+        WHERE game_key = ? AND CAST(issue AS INTEGER) > CAST(? AS INTEGER)
+        ORDER BY CAST(issue AS INTEGER) ASC
+        LIMIT 1
+        """,
+        (game_key, issue),
+    ).fetchone()
+    return {
+        "prev_issue": None if previous_row is None else str(previous_row["issue"]),
+        "next_issue": None if next_row is None else str(next_row["issue"]),
+    }

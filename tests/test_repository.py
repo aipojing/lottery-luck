@@ -9,6 +9,10 @@ from lottery_luck.repository import (
     PlanNotFoundError,
     PlanRequestConflictError,
     PlanTargetAlreadyDrawnError,
+    adjacent_issues,
+    draw_detail_row,
+    draws_page,
+    prize_grade_rows,
 )
 from lottery_luck.config import DB_PATH
 from lottery_luck.data_health import ensure_crawl_logs_table, record_crawl_log
@@ -555,3 +559,153 @@ def test_carry_forward_lifecycle_request_id_conflicts_on_different_payload(tmp_p
         )
 
     assert retry["id"] == first["id"]
+
+
+DRAW_DETAIL_FIXTURE_COLUMNS = (
+    "game_key, game_name, issue, draw_date, week, red_numbers, blue_number, "
+    "sales, pool_money, content, details_url, video_url, prizegrades_json"
+)
+
+
+def _draw_detail_db(tmp_path) -> sqlite3.Connection:
+    """Three ssq draws plus their prize grade rows, newest issue last."""
+    connection = sqlite3.connect(tmp_path / "draw-detail.sqlite")
+    connection.row_factory = sqlite3.Row
+    connection.execute(
+        """
+        CREATE TABLE draws (
+            game_key TEXT, game_name TEXT, issue TEXT, draw_date TEXT, week TEXT,
+            red_numbers TEXT, blue_number TEXT, sales TEXT, pool_money TEXT,
+            content TEXT, details_url TEXT, video_url TEXT, prizegrades_json TEXT,
+            PRIMARY KEY (game_key, issue)
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE prizegrades (
+            game_key TEXT, game_name TEXT, issue TEXT, draw_date TEXT,
+            grade_index TEXT, grade_type TEXT, type_num TEXT, type_money TEXT,
+            PRIMARY KEY (game_key, issue, grade_index)
+        )
+        """
+    )
+    rows = [
+        ("2026065", "2026-06-09", "二", "01,02,03,04,05,06", "07"),
+        ("2026066", "2026-06-11", "四", "02,03,04,05,06,07", "08"),
+        ("2026067", "2026-06-14", "日", "04,19,27,29,30,32", "13"),
+    ]
+    for issue, draw_date, week, red, blue in rows:
+        connection.execute(
+            f"""
+            INSERT INTO draws ({DRAW_DETAIL_FIXTURE_COLUMNS})
+            VALUES (?, '双色球', ?, ?, ?, ?, ?, '414869642', '658469423',
+                    '辽宁1注，四川1注，贵州1注，共3注。',
+                    'https://example.invalid/notice', 'https://example.invalid/video',
+                    '[{{"type":1,"typenum":"3","typemoney":"10000000"}}]')
+            """,
+            ("ssq", issue, draw_date, week, red, blue),
+        )
+    for grade_index, grade_type, type_num, type_money in [
+        ("1", "1", "3", "10000000"),
+        ("2", "2", "89", "747481"),
+        ("10", "10", "7", "5"),
+    ]:
+        connection.execute(
+            """
+            INSERT INTO prizegrades (
+                game_key, game_name, issue, draw_date,
+                grade_index, grade_type, type_num, type_money
+            )
+            VALUES ('ssq', '双色球', '2026067', '2026-06-14', ?, ?, ?, ?)
+            """,
+            (grade_index, grade_type, type_num, type_money),
+        )
+    connection.commit()
+    return connection
+
+
+def test_draws_page_returns_newest_issue_first(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    page = draws_page(connection, "ssq", limit=20)
+
+    assert [row["issue"] for row in page] == ["2026067", "2026066", "2026065"]
+    assert page[0]["draw_date"] == "2026-06-14"
+
+
+def test_draws_page_respects_limit_and_before_issue(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    first_page = draws_page(connection, "ssq", limit=2)
+    second_page = draws_page(connection, "ssq", before_issue=first_page[-1]["issue"], limit=2)
+
+    assert [row["issue"] for row in first_page] == ["2026067", "2026066"]
+    assert [row["issue"] for row in second_page] == ["2026065"]
+
+
+def test_draws_page_ignores_other_games(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    assert draws_page(connection, "3d") == []
+
+
+def test_draw_detail_row_carries_detail_only_columns(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    row = draw_detail_row(connection, "ssq", "2026067")
+
+    assert row is not None
+    assert row["sales"] == "414869642"
+    assert row["pool_money"] == "658469423"
+    assert row["content"] == "辽宁1注，四川1注，贵州1注，共3注。"
+    assert row["details_url"] == "https://example.invalid/notice"
+    assert row["video_url"] == "https://example.invalid/video"
+    assert row["prizegrades_json"].startswith("[{")
+    assert row["red_numbers"] == "04,19,27,29,30,32"
+    assert row["blue_number"] == "13"
+    assert row["week"] == "日"
+
+
+def test_draw_detail_row_returns_none_for_missing_issue(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    assert draw_detail_row(connection, "ssq", "2026999") is None
+
+
+def test_prize_grade_rows_sort_by_integer_grade_index(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    rows = prize_grade_rows(connection, "ssq", "2026067")
+
+    assert [row["grade_index"] for row in rows] == ["1", "2", "10"]
+    assert rows[0] == {
+        "grade_index": "1",
+        "grade_type": "1",
+        "type_num": "3",
+        "type_money": "10000000",
+    }
+
+
+def test_prize_grade_rows_are_empty_for_issue_without_grades(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    assert prize_grade_rows(connection, "ssq", "2026066") == []
+
+
+def test_adjacent_issues_walks_the_issue_number_line(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    assert adjacent_issues(connection, "ssq", "2026066") == {
+        "prev_issue": "2026065",
+        "next_issue": "2026067",
+    }
+
+
+def test_adjacent_issues_reports_none_at_both_ends(tmp_path):
+    connection = _draw_detail_db(tmp_path)
+
+    assert adjacent_issues(connection, "ssq", "2026065")["prev_issue"] is None
+    assert adjacent_issues(connection, "ssq", "2026065")["next_issue"] == "2026066"
+    assert adjacent_issues(connection, "ssq", "2026067")["next_issue"] is None
+    assert adjacent_issues(connection, "ssq", "2026067")["prev_issue"] == "2026066"
