@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from .draw_detail import draw_numbers, first_prize_distribution, normalized_grades
 from .http_cache import public_cache
+from .number_tools import ToolError, parse_ticket_lines
 from .plan_routes import get_repository
 from .prize_check import DrawNotFoundError, check_entries
 from .repository import LotteryRepository
@@ -38,6 +39,10 @@ MAX_PAGE_SIZE = 50
 MAX_ISSUE_LENGTH = 32
 
 MAX_CHECKED_ENTRIES = 500
+MAX_PASTED_TEXT_LENGTH = 100_000
+NO_ENTRIES_DETAIL = "没有可核对的号码"
+TOO_MANY_ENTRIES_DETAIL = f"一次最多核对 {MAX_CHECKED_ENTRIES} 注"
+TEXT_UNSUPPORTED_DETAIL = "该彩种暂不支持粘贴号码"
 # 快乐8 选十是最长的一注，留一点余量给未来彩种。
 MAX_ENTRY_NUMBERS = 20
 MAX_PLAY_TYPE_LENGTH = 16
@@ -62,7 +67,14 @@ class PrizeCheckRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     issue: str | None = Field(default=None, max_length=MAX_ISSUE_LENGTH)
-    entries: list[PrizeCheckEntry] = Field(min_length=1, max_length=MAX_CHECKED_ENTRIES)
+    entries: list[PrizeCheckEntry] = Field(
+        default_factory=list, max_length=MAX_CHECKED_ENTRIES
+    )
+    # Pasted lines are parsed server side with 号码整理's own parser, so the two
+    # tools can never disagree about what a readable ticket line looks like.
+    text: str | None = Field(default=None, max_length=MAX_PASTED_TEXT_LENGTH)
+    # 大乐透「按追加计算」勾选后作用于全部粘贴注。
+    add_on: StrictBool = False
 
 
 @router.get("/{game_key}", dependencies=[Depends(public_cache)])
@@ -163,7 +175,11 @@ def prize_check(
     repo: Annotated[LotteryRepository, Depends(get_repository)],
 ) -> dict[str, Any]:
     game = _require_game(game_key)
-    entries = [entry.model_dump() for entry in request.entries]
+    entries, invalid_lines = _requested_entries(game, request)
+    if not entries:
+        raise HTTPException(status_code=422, detail=NO_ENTRIES_DETAIL)
+    if len(entries) > MAX_CHECKED_ENTRIES:
+        raise HTTPException(status_code=422, detail=TOO_MANY_ENTRIES_DETAIL)
     try:
         report = repo.check_entries(game, request.issue, entries)
     except DrawNotFoundError as exc:
@@ -171,14 +187,32 @@ def prize_check(
     except ValueError as exc:
         # Malformed numbers are the caller's mistake, and the message names the line.
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return _serialized_report(report)
+    return _serialized_report(report, invalid_lines)
 
 
-def _serialized_report(report: dict[str, Any]) -> dict[str, Any]:
+def _requested_entries(
+    game_key: str,
+    request: PrizeCheckRequest,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Pasted text wins over structured entries when both are sent."""
+    if not (request.text or "").strip():
+        return [entry.model_dump() for entry in request.entries], []
+    try:
+        parsed, invalid_lines = parse_ticket_lines(game_key, request.text)
+    except ToolError as exc:
+        raise HTTPException(status_code=422, detail=TEXT_UNSUPPORTED_DETAIL) from exc
+    return [{**entry, "add_on": request.add_on} for entry in parsed], invalid_lines
+
+
+def _serialized_report(
+    report: dict[str, Any],
+    invalid_lines: list[dict[str, Any]],
+) -> dict[str, Any]:
     return {
         **report,
         "results": [_serialized_result(result) for result in report["results"]],
         "totals": _serialized_totals(report["totals"]),
+        "invalid_lines": invalid_lines,
     }
 
 

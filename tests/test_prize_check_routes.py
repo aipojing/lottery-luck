@@ -70,6 +70,27 @@ def _seed_database(db_path):
                   {"prizeLevel": "一等奖(追加)", "stakeCount": "1", "stakeAmountFormat": "8000000"}]')
         """
     )
+    connection.execute(
+        """
+        INSERT INTO draws (game_key, game_name, issue, draw_date, week,
+                           red_numbers, blue_number, sales, pool_money,
+                           content, details_url, video_url, prizegrades_json)
+        VALUES ('kl8', '快乐8', '2026155', '2026-06-14', '日', ?, '', '', '', '', '', '', '[]')
+        """,
+        (",".join(f"{i:02d}" for i in range(1, 21)),),
+    )
+    for grade_index, grade_type, type_num, type_money in [
+        ("21", "x7z7", "249", "8500"),
+        ("25", "x7z0", "319890", "2"),
+    ]:
+        connection.execute(
+            """
+            INSERT INTO prizegrades (game_key, game_name, issue, draw_date,
+                                     grade_index, grade_type, type_num, type_money)
+            VALUES ('kl8', '快乐8', '2026155', '2026-06-14', ?, ?, ?, ?)
+            """,
+            (grade_index, grade_type, type_num, type_money),
+        )
     connection.commit()
     connection.close()
 
@@ -126,6 +147,7 @@ def test_prize_check_matches_the_contract(prize_client):
             "winning_count": 1,
             "pending_count": 0,
         },
+        "invalid_lines": [],
     }
 
 
@@ -262,3 +284,120 @@ def test_prize_check_accepts_five_hundred_entries(prize_client):
 
     assert response.status_code == 200
     assert response.json()["totals"]["winning_count"] == 500
+
+
+# ===================== 粘贴文本（复用号码整理的解析器）=====================
+
+
+def test_pasted_text_is_parsed_in_order_and_reports_unreadable_lines(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={
+            "issue": "2026067",
+            "text": "01 02 03 05 06 07 | 01\n04 19 27 29 30 32 | 13\nxx 乱码\n",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [result["grade_key"] for result in body["results"]] == [None, "1"]
+    assert body["invalid_lines"] == [{"line": 3, "text": "xx 乱码"}]
+    assert body["totals"]["cost"] == "4"
+
+
+def test_pasted_duplicate_tickets_are_both_checked(prize_client):
+    line = "04 19 27 29 30 32 | 13"
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"issue": "2026067", "text": f"{line}\n{line}"},
+    )
+
+    body = response.json()
+    assert len(body["results"]) == 2
+    assert body["totals"]["cost"] == "4"
+    assert body["totals"]["amount"] == "20000000"
+
+
+def test_blank_pasted_text_is_rejected(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"issue": "2026067", "text": "   \n\n"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "没有可核对的号码"
+
+
+def test_pasted_kl8_line_keeps_its_own_pick_count(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/kl8",
+        json={"issue": "2026155", "text": "71 72 73 74 75 76 77"},
+    )
+
+    assert response.status_code == 200
+    result = response.json()["results"][0]
+    assert result["grade_key"] == "x7z0"
+    assert result["grade_name"] == "选7中0"
+    assert result["amount"] == "2"
+
+
+def test_pasted_text_over_the_entry_cap_is_rejected(prize_client):
+    line = "04 19 27 29 30 32 | 13"
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"issue": "2026067", "text": "\n".join([line] * 501)},
+    )
+
+    assert response.status_code == 422
+
+
+def test_entries_path_still_reports_no_invalid_lines(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={"issue": "2026067", "entries": [_entry(["04", "19", "27", "29", "30", "32"], ["13"])]},
+    )
+
+    assert response.json()["invalid_lines"] == []
+
+
+def test_pasted_text_wins_over_entries_when_both_are_sent(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/ssq",
+        json={
+            "issue": "2026067",
+            "text": "04 19 27 29 30 32 | 13",
+            "entries": [_entry(["01", "02", "03", "05", "06", "07"], ["01"])],
+        },
+    )
+
+    body = response.json()
+    assert len(body["results"]) == 1
+    assert body["results"][0]["grade_key"] == "1"
+
+
+def test_pasted_text_is_rejected_for_games_without_a_text_parser(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/qlc",
+        json={"issue": "2026066", "text": "10 11 12 13 14 15 17"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_pasted_dlt_tickets_can_all_be_marked_as_add_on(prize_client):
+    response = prize_client.post(
+        "/api/prize-check/dlt",
+        json={"text": "01 02 03 04 05 | 06 07", "add_on": True},
+    )
+
+    body = response.json()
+    assert body["results"][0]["cost"] == "3"
+    assert body["results"][0]["amount"] == "18000000"
+
+
+def test_pasted_dlt_tickets_are_plain_by_default(prize_client):
+    response = prize_client.post("/api/prize-check/dlt", json={"text": "01 02 03 04 05 | 06 07"})
+
+    body = response.json()
+    assert body["results"][0]["cost"] == "2"
+    assert body["results"][0]["amount"] == "10000000"

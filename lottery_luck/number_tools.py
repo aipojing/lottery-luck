@@ -606,6 +606,46 @@ def organize_batches(
     return payload
 
 
+def parse_ticket_lines(
+    game_key: str,
+    text: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Parse pasted ticket lines, keeping their order and their duplicates.
+
+    号码整理 dedupes and sorts because it is a set tool. 中奖核对 must not: two
+    identical lines are two bets, and the reader expects the detail table in the
+    order they pasted. Both go through ``_parse_ticket_line``, so the accepted
+    spellings can never drift apart.
+
+    Returns the parsed entries and the lines that could not be read, each with
+    its 1-based line number.
+    """
+    _require_game(game_key)
+    entries: list[dict[str, Any]] = []
+    invalid: list[dict[str, Any]] = []
+    for line_number, line in enumerate(str(text or "").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            options = normalize_options(game_key, _pasted_line_options(game_key, line))
+            entries.append(_parse_ticket_line(game_key, line, options))
+        except ToolError:
+            invalid.append({"line": line_number, "text": line})
+    return entries, invalid
+
+
+def _pasted_line_options(game_key: str, line: str) -> dict[str, Any] | None:
+    """快乐8 lets every ticket pick its own N, so each line carries its own count."""
+    config = GAME_TOOL_CONFIG[game_key]
+    if "play_types" not in config:
+        return None
+    try:
+        picked = len(_parse_number_segment(line.split("|")[0]))
+    except ToolError:
+        return None
+    return {"play_type": picked} if picked in config["play_types"] else None
+
+
 def _require_game(game_key: str) -> dict[str, Any]:
     if game_key not in PUBLIC_TOOL_GAMES:
         raise ToolError("invalid_game", "unsupported lottery game")
