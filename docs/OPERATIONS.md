@@ -185,6 +185,17 @@ python -m lottery_luck.scheduler --once --provider sports --games dlt,pl3,pl5 --
 - 告警 `data["3d"].status` 连续为 `stale` 或 `empty`。
 - 观察后台 `/api/admin/tasks` 的失败任务和 `/api/admin/data-health` 的 `failure_summary`。
 
+### 体彩官方接口中转（生产）
+
+体彩官方接口 `webapi.sporttery.cn` 屏蔽 Vercel 出口 IP（含 `hkg1` 香港：大乐透 `ConnectTimeout`、排列三 `567 Unknown Status`）；huiniao 镜像会单彩种静默停更（2026-11 大乐透停在 26130 期，抓取"成功 0 新增"，health 只显示 stale）。生产 cron 因此使用 `source="fallback"`：官方优先、失败回退镜像，官方请求经国内中转。
+
+- 中转：yahe 账号 SIT 机 `sit_api`（`i-uf6dnjuqz2dekonqs17t`，106.15.188.191），宝塔 nginx 独立站点 `/www/server/panel/vhost/nginx/lottery-relay.conf`，监听 `18090`，只放行 `/gateway/lottery/getHistoryPageListV1.qry`，其余 404；须带 `X-Relay-Token` 头，否则 403；限速 30 次/分。访问日志 `/www/wwwlogs/lottery-relay.access.log`。
+- 安全组 `sg-uf63coespp9rks0dte9u` 入站 TCP 18090（描述 `lottery-luck sporttery relay`）。
+- Vercel API 项目生产环境：`SPORTS_LOTTERY_API_BASE_URL=http://106.15.188.191:18090`、`SPORTS_LOTTERY_RELAY_TOKEN`（sensitive，与 nginx 配置中的 token 一致）。
+- 轮换 token：改 nginx 配置里的比较值并 `nginx -t && nginx -s reload`，同步更新 Vercel 变量后重新部署。
+- 回滚：删除 Vercel 两个变量并重新部署即恢复直连官方（失败仍回退镜像）；删除 nginx 站点文件后 reload、撤销安全组规则即可完全移除中转。
+- 排查：cron 日志出现 `sports official source failed for <game>, using mirror` 说明中转或官方不可用；在中转机 `tcpdump 'tcp port 18090'` 可确认 Vercel 请求是否到达。
+
 ### 设置覆盖
 
 ```bash
