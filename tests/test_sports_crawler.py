@@ -534,3 +534,33 @@ def test_fetch_game_rows_omits_relay_token_when_unset(monkeypatch):
 
     assert request.url.host == "webapi.sporttery.cn"
     assert "X-Relay-Token" not in request.headers
+
+
+def test_crawl_sports_games_refills_grades_for_mirror_era_rows(tmp_path, monkeypatch):
+    db_path = tmp_path / "sports-refill.sqlite"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE draws (
+                game_key TEXT, issue TEXT, red_numbers TEXT, prizegrades_json TEXT,
+                raw_json TEXT, fetched_at TEXT,
+                PRIMARY KEY (game_key, issue)
+            )
+            """
+        )
+        connection.execute(
+            "INSERT INTO draws (game_key, issue, red_numbers, prizegrades_json) "
+            "VALUES ('pl3', '25158', '1,2,3', '[]')"
+        )
+    official_row = {
+        **VALID_SPORTS_ROW,
+        "prizeLevelList": [{"prizeLevel": "直选", "stakeAmount": "1,040"}],
+    }
+    monkeypatch.setattr(sports_crawler, "fetch_game_rows", lambda *a, **k: [official_row])
+
+    result = sports_crawler.crawl_sports_games(["pl3"], source="direct", db_path=db_path)
+
+    assert result["wrote_count"] == 1
+    with sqlite3.connect(db_path) as check:
+        stored = check.execute("SELECT prizegrades_json FROM draws").fetchone()[0]
+    assert json.loads(stored) == [{"prizeLevel": "直选", "stakeAmount": "1,040"}]

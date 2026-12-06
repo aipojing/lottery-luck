@@ -532,3 +532,84 @@ def test_main_rolls_back_failed_game_rows_and_continues_after_upsert_failure(
     with sqlite3.connect(db_path) as check:
         rows = check.execute("SELECT game_key, issue FROM draws").fetchall()
     assert rows == [("3d", "3d-valid")]
+
+
+def _grades_table() -> sqlite3.Connection:
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        """
+        CREATE TABLE draws (
+            game_key TEXT,
+            issue TEXT,
+            red_numbers TEXT,
+            prizegrades_json TEXT,
+            PRIMARY KEY (game_key, issue)
+        )
+        """
+    )
+    return connection
+
+
+@pytest.mark.parametrize("stored_grades", ["[]", "", None])
+def test_upsert_new_draws_refills_existing_issue_missing_grades(stored_grades):
+    connection = _grades_table()
+    connection.execute(
+        "INSERT INTO draws VALUES ('dlt', '26129', '01', ?)", (stored_grades,)
+    )
+
+    wrote_count = crawler.upsert_new_draws(
+        connection,
+        [
+            {"game_key": "dlt", "issue": "26129", "red_numbers": "01", "prizegrades_json": '[{"g": 1}]'},
+            {"game_key": "dlt", "issue": "26130", "red_numbers": "02", "prizegrades_json": '[{"g": 2}]'},
+        ],
+        refill_missing_grades=True,
+    )
+
+    assert wrote_count == 2
+    assert connection.execute(
+        "SELECT issue, prizegrades_json FROM draws ORDER BY issue"
+    ).fetchall() == [("26129", '[{"g": 1}]'), ("26130", '[{"g": 2}]')]
+
+
+def test_upsert_new_draws_refill_keeps_rows_that_already_have_grades():
+    connection = _grades_table()
+    connection.execute("INSERT INTO draws VALUES ('dlt', '26089', '01', '[{\"g\": \"old\"}]')")
+
+    wrote_count = crawler.upsert_new_draws(
+        connection,
+        [{"game_key": "dlt", "issue": "26089", "red_numbers": "09", "prizegrades_json": '[{"g": "new"}]'}],
+        refill_missing_grades=True,
+    )
+
+    assert wrote_count == 0
+    assert connection.execute("SELECT red_numbers, prizegrades_json FROM draws").fetchall() == [
+        ("01", '[{"g": "old"}]')
+    ]
+
+
+def test_upsert_new_draws_refill_ignores_incoming_rows_without_grades():
+    connection = _grades_table()
+    connection.execute("INSERT INTO draws VALUES ('pl3', '26211', '1', '[]')")
+
+    wrote_count = crawler.upsert_new_draws(
+        connection,
+        [{"game_key": "pl3", "issue": "26211", "red_numbers": "9", "prizegrades_json": "[]"}],
+        refill_missing_grades=True,
+    )
+
+    assert wrote_count == 0
+    assert connection.execute("SELECT red_numbers FROM draws").fetchall() == [("1",)]
+
+
+def test_upsert_new_draws_without_refill_flag_still_skips_missing_grade_rows():
+    connection = _grades_table()
+    connection.execute("INSERT INTO draws VALUES ('dlt', '26129', '01', '[]')")
+
+    wrote_count = crawler.upsert_new_draws(
+        connection,
+        [{"game_key": "dlt", "issue": "26129", "red_numbers": "01", "prizegrades_json": '[{"g": 1}]'}],
+    )
+
+    assert wrote_count == 0
+    assert connection.execute("SELECT prizegrades_json FROM draws").fetchall() == [("[]",)]

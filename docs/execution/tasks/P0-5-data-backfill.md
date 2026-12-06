@@ -23,6 +23,12 @@
 
 ---
 
+## 规划者补充（2026-12-06）：镜像期奖级空洞与生产中转
+
+- **生产曾经走 huiniao 镜像（2026-08-09 起），镜像只给号码不给奖级。** 生产库中 dlt `26090–26130`（41 期）、pl3 `26211–26326`（116 期）入库时 `prizegrades_json='[]'`，详情页无奖级表；dlt 一/二等奖结算会显示「奖金待官方公布」（其余奖级与 pl3 走固定奖金表，金额不受影响）。
+- **`upsert_new_draws` 默认跳过已存在的期号**，所以 Task 2 原写法回补不了这些行。现已加 `refill_missing_grades=True`（体彩爬虫默认开启）：已存在但奖级为空的期次，用带奖级的官方数据整行覆盖；已有奖级的期次不动。执行 Task 2 时无需再处理这一点，但核对步骤要加一句：`SELECT game_key, COUNT(*) FROM draws WHERE game_key IN ('dlt','pl3','pl5') AND COALESCE(prizegrades_json,'') IN ('','[]') GROUP BY game_key;` 期望为 0（如非 0，如实记录期号）。
+- **`--source auto` 在 Vercel 上不可用**（官方接口屏蔽其出口 IP）；本地跑不受影响。生产走国内中转，见 `docs/OPERATIONS.md`「体彩官方接口中转」。
+
 ### Task 1: 摸清爬虫分页边界（只读，产出记录）
 
 - [ ] **Step 1:** 读 `lottery_luck/sports_crawler.py`，回答并记录：翻页参数与终止条件是什么；到达历史尽头时行为（空页?报错?）；`--source auto` 的含义。结论写进本任务提交信息（`docs:` 提交，只改本卡末尾的「执行记录」小节，把结论填进去）。

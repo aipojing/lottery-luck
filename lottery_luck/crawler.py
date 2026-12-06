@@ -164,7 +164,25 @@ def upsert_draws(connection: sqlite3.Connection, draws: list[dict[str, Any]]) ->
         connection.executemany(_draw_upsert_sql(columns), values)
 
 
-def upsert_new_draws(connection: sqlite3.Connection, draws: list[dict[str, Any]]) -> int:
+EMPTY_GRADES = ("", "[]")
+
+
+def _has_grades(value: Any) -> bool:
+    return _stringify(value).strip() not in EMPTY_GRADES
+
+
+def upsert_new_draws(
+    connection: sqlite3.Connection,
+    draws: list[dict[str, Any]],
+    *,
+    refill_missing_grades: bool = False,
+) -> int:
+    """Insert unseen issues; existing issues are left untouched.
+
+    With ``refill_missing_grades`` an existing issue whose stored prize grades
+    are empty is overwritten when the incoming draw carries grades. Mirror
+    sources return numbers only, so official data must be able to fill them in.
+    """
     if not draws:
         return 0
 
@@ -176,18 +194,25 @@ def upsert_new_draws(connection: sqlite3.Connection, draws: list[dict[str, Any]]
     if any(not issue for issue in issues):
         raise ValueError("issue must be non-empty")
 
+    can_refill = refill_missing_grades and "prizegrades_json" in _draw_columns(connection)
+    grades_sql = "prizegrades_json" if can_refill else "NULL"
     placeholders = ", ".join("?" for _ in issues)
-    existing_issues = {
-        str(row[0])
+    stored_grades = {
+        str(row[0]): row[1]
         for row in connection.execute(
-            f"SELECT issue FROM draws WHERE game_key = ? AND issue IN ({placeholders})",
+            f"SELECT issue, {grades_sql} FROM draws WHERE game_key = ? AND issue IN ({placeholders})",
             (next(iter(game_keys)), *issues),
         )
     }
     pending = [
         draw
         for draw, issue in zip(draws, issues, strict=True)
-        if issue not in existing_issues
+        if issue not in stored_grades
+        or (
+            can_refill
+            and not _has_grades(stored_grades[issue])
+            and _has_grades(draw.get("prizegrades_json"))
+        )
     ]
     upsert_draws(connection, pending)
     return len(pending)

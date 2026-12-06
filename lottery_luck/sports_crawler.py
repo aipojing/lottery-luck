@@ -462,7 +462,9 @@ def crawl_sports_games(
                         )
                     )
                 draws = [normalize_sports_row(game, row) for row in rows]
-                game_wrote_count = upsert_new_draws(connection, draws)
+                game_wrote_count = upsert_new_draws(
+                    connection, draws, refill_missing_grades=True
+                )
             except Exception as exc:
                 connection.rollback()
                 status = "failed"
