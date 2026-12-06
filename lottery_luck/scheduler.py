@@ -146,7 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--games", default="")
     parser.add_argument(
         "--source",
-        choices=["auto", "direct", "browser", "mirror"],
+        choices=["auto", "direct", "browser", "mirror", "fallback"],
         default="auto",
     )
     parser.add_argument("--page-size", type=int, default=100)

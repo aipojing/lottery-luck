@@ -429,3 +429,70 @@ def test_crawl_sports_games_uses_injected_connection_factory(tmp_path, monkeypat
     with original_connect(db_path) as check:
         row = check.execute("SELECT game_key, issue, red_numbers FROM draws").fetchone()
     assert row == ("pl3", "25158", "1,2,3")
+
+
+def test_fetch_game_rows_fallback_prefers_official_source(monkeypatch):
+    mirror_calls = []
+    monkeypatch.setattr(
+        sports_crawler,
+        "fetch_game_rows",
+        lambda game_key, **kwargs: [{"lotteryDrawNum": "26139", "source": "official"}],
+    )
+    monkeypatch.setattr(
+        sports_crawler,
+        "fetch_game_rows_mirror",
+        lambda game_key, **kwargs: mirror_calls.append(game_key) or [],
+    )
+
+    rows = sports_crawler.fetch_game_rows_fallback("dlt", page_size=5, page_no=1)
+
+    assert rows == [{"lotteryDrawNum": "26139", "source": "official"}]
+    assert mirror_calls == []
+
+
+@pytest.mark.parametrize(
+    "official_error",
+    [
+        httpx.HTTPStatusError(
+            "forbidden",
+            request=httpx.Request("GET", "https://webapi.sporttery.cn"),
+            response=httpx.Response(403),
+        ),
+        httpx.ConnectTimeout("timed out"),
+        ValueError("unexpected sports payload shape"),
+    ],
+)
+def test_fetch_game_rows_fallback_uses_mirror_when_official_fails(monkeypatch, official_error):
+    def failing_official(game_key, **kwargs):
+        raise official_error
+
+    monkeypatch.setattr(sports_crawler, "fetch_game_rows", failing_official)
+    monkeypatch.setattr(
+        sports_crawler,
+        "fetch_game_rows_mirror",
+        lambda game_key, **kwargs: [{"lotteryDrawNum": "26130", "game": game_key, **kwargs}],
+    )
+
+    rows = sports_crawler.fetch_game_rows_fallback("dlt", page_size=5, page_no=2)
+
+    assert rows == [{"lotteryDrawNum": "26130", "game": "dlt", "page_size": 5, "page_no": 2}]
+
+
+def test_fetch_rows_by_source_routes_fallback(monkeypatch):
+    monkeypatch.setattr(
+        sports_crawler,
+        "fetch_game_rows_fallback",
+        lambda game_key, **kwargs: [{"lotteryDrawNum": "1", "via": "fallback"}],
+    )
+
+    rows = sports_crawler._fetch_rows_by_source(
+        "pl3",
+        source="fallback",
+        page_size=5,
+        page_no=1,
+        base_url=None,
+        timeout_ms=30000,
+        headless=True,
+    )
+
+    assert rows == [{"lotteryDrawNum": "1", "via": "fallback"}]

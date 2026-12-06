@@ -275,7 +275,7 @@ class SportsCrawlRequest(BaseModel):
     games: list[Literal["dlt", "pl3", "pl5"]] = Field(
         default_factory=lambda: ["dlt", "pl3", "pl5"]
     )
-    source: Literal["auto", "direct", "browser", "mirror"] = "auto"
+    source: Literal["auto", "direct", "browser", "mirror", "fallback"] = "auto"
     page_size: int = Field(default=30, ge=1, le=500)
     page_no: int = Field(default=1, ge=1)
     pages: int = Field(default=1, ge=1, le=20)
@@ -293,7 +293,7 @@ class CwlCrawlRequest(BaseModel):
 class AdminTaskRunRequest(BaseModel):
     provider: Literal["cwl", "sports"] = "cwl"
     games: list[str] = Field(default_factory=lambda: ["ssq", "3d", "kl8"])
-    source: Literal["auto", "direct", "browser", "mirror"] = "auto"
+    source: Literal["auto", "direct", "browser", "mirror", "fallback"] = "auto"
     page_size: int = Field(default=100, ge=1, le=500)
     pages: int = Field(default=1, ge=1, le=20)
     timeout_ms: int = Field(default=30000, ge=5000, le=180000)
@@ -747,7 +747,7 @@ def cron_crawl(
         sports_result = scheduler.run_once(
             provider="sports",
             games=PRODUCTION_CRON_SPORTS_GAMES,
-            source="mirror",
+            source="fallback",
             page_size=100,
             page_no=1,
             pages=1,

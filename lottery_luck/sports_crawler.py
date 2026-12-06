@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -17,6 +18,8 @@ from .data_health import duration_ms, record_crawl_log, utc_now_iso
 from .database import connect_database
 from .rules import GAME_RULES
 
+
+logger = logging.getLogger(__name__)
 
 SPORTS_API_BASE_URL = "https://webapi.sporttery.cn"
 SPORTS_API_PATH = "/gateway/lottery/getHistoryPageListV1.qry"
@@ -310,6 +313,31 @@ def fetch_game_rows_auto(
         )
 
 
+def fetch_game_rows_fallback(
+    game_key: str,
+    page_size: int = 30,
+    page_no: int = 1,
+    base_url: str | None = None,
+) -> list[dict[str, Any]]:
+    """Prefer the official API; fall back to the mirror when it is unreachable.
+
+    Vercel egress IPs are sometimes blocked by the official API, while the
+    mirror can silently stop updating a single game, so neither is enough alone.
+    """
+    try:
+        return fetch_game_rows(
+            game_key, page_size=page_size, page_no=page_no, base_url=base_url
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning(
+            "sports official source failed for %s, using mirror: %s: %s",
+            game_key,
+            type(exc).__name__,
+            exc,
+        )
+        return fetch_game_rows_mirror(game_key, page_size=page_size, page_no=page_no)
+
+
 def _playwright_fetch_payload(
     page_url: str,
     api_url: str,
@@ -493,6 +521,13 @@ def _fetch_rows_by_source(
             page_no=page_no,
             base_url=base_url,
         )
+    if source == "fallback":
+        return fetch_game_rows_fallback(
+            game_key,
+            page_size=page_size,
+            page_no=page_no,
+            base_url=base_url,
+        )
     if source == "mirror":
         return fetch_game_rows_mirror(
             game_key,
@@ -518,7 +553,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default=None)
     parser.add_argument(
         "--source",
-        choices=["auto", "direct", "browser", "mirror"],
+        choices=["auto", "direct", "browser", "mirror", "fallback"],
         default="auto",
     )
     parser.add_argument("--timeout-ms", type=int, default=30000)
