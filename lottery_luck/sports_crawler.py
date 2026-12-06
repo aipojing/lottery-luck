@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 SPORTS_API_BASE_URL = "https://webapi.sporttery.cn"
 SPORTS_API_PATH = "/gateway/lottery/getHistoryPageListV1.qry"
+RELAY_TOKEN_HEADER = "X-Relay-Token"
 SPORTS_MIRROR_API_URL = "https://api.huiniao.top/interface/home/lotteryHistory"
 SPORTS_GAME_NUMBERS = {
     "dlt": "85",
@@ -186,6 +187,17 @@ def _api_params(game_key: str, page_size: int, page_no: int) -> dict[str, str]:
     }
 
 
+def _official_headers() -> dict[str, str]:
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Referer": "https://www.lottery.gov.cn/kj/kjlb.html",
+    }
+    relay_token = os.getenv("SPORTS_LOTTERY_RELAY_TOKEN", "").strip()
+    if relay_token:
+        headers[RELAY_TOKEN_HEADER] = relay_token
+    return headers
+
+
 def fetch_game_rows(
     game_key: str,
     page_size: int = 30,
@@ -200,10 +212,7 @@ def fetch_game_rows(
         response = request_client.get(
             _api_url(base_url),
             params=_api_params(game, page_size, page_no),
-            headers={
-                "User-Agent": USER_AGENT,
-                "Referer": "https://www.lottery.gov.cn/kj/kjlb.html",
-            },
+            headers=_official_headers(),
         )
         response.raise_for_status()
         return _extract_rows(response.json())

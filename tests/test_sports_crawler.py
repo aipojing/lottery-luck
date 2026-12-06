@@ -496,3 +496,41 @@ def test_fetch_rows_by_source_routes_fallback(monkeypatch):
     )
 
     assert rows == [{"lotteryDrawNum": "1", "via": "fallback"}]
+
+
+def _capture_official_request(monkeypatch, env: dict[str, str]):
+    for key in ("SPORTS_LOTTERY_API_BASE_URL", "SPORTS_LOTTERY_RELAY_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"errorCode": "0", "value": {"list": []}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    sports_crawler.fetch_game_rows("dlt", page_size=1, client=client)
+    return seen[0]
+
+
+def test_fetch_game_rows_sends_relay_token_and_base_url_from_env(monkeypatch):
+    request = _capture_official_request(
+        monkeypatch,
+        {
+            "SPORTS_LOTTERY_API_BASE_URL": "http://relay.example:18090/",
+            "SPORTS_LOTTERY_RELAY_TOKEN": "relay-secret",
+        },
+    )
+
+    assert str(request.url).startswith(
+        "http://relay.example:18090/gateway/lottery/getHistoryPageListV1.qry"
+    )
+    assert request.headers["X-Relay-Token"] == "relay-secret"
+
+
+def test_fetch_game_rows_omits_relay_token_when_unset(monkeypatch):
+    request = _capture_official_request(monkeypatch, {})
+
+    assert request.url.host == "webapi.sporttery.cn"
+    assert "X-Relay-Token" not in request.headers
