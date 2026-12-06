@@ -36,7 +36,7 @@ def profit_summary(issue_results: list[dict]) -> dict:
       "total_cost": Decimal, "total_return": Decimal, "net": Decimal,
       "roi": float,                      # net / total_cost，4 位小数；total_cost 为 0 时 0.0
       "equity_curve": [{"issue": str, "net": Decimal}],   # 逐期累计净值
-      "max_drawdown": Decimal,           # 累计净值曲线上 max(历史峰值 - 当前值)
+      "max_drawdown": Decimal,           # 累计净值曲线上 max(历史峰值 - 当前值)；峰值基线从 0 起算（下注前账户为 0，开局连亏计入回撤）
       "longest_losing_streak": int,      # returned == 0 的最长连续期数
       "pending_total": int,
     }"""
@@ -61,7 +61,7 @@ def test_profit_summary_basic():
     assert s["total_return"] == D("10")
     assert s["net"] == D("0")
     assert s["roi"] == 0.0
-    # 累计净值: -2, -4, 4, 2, 0；峰值 -2,-2,4,4,4 → 回撤 0,2,0,2,4
+    # 累计净值: -2, -4, 4, 2, 0；峰值（0 基线）: 0,0,4,4,4 → 回撤 2,4,0,2,4
     assert [p["net"] for p in s["equity_curve"]] == [D("-2"), D("-4"), D("4"), D("2"), D("0")]
     assert s["max_drawdown"] == D("4")
     assert s["longest_losing_streak"] == 2
@@ -137,6 +137,19 @@ def test_profit_summary_pending_counted():
 - [ ] **Step 5:** `cd frontend && npm run sync:legacy`，提交两目录。
 - [ ] **Step 6:** 根 README「当前能力」策略验证条目追加：`回测按奖级与真实历史奖金结算，输出总投入、总回收、净盈亏、回报率、最大回撤、最长连挂与累计盈亏曲线，支持每期 1-10 注`。
 - [ ] **Step 7:** commit `feat: 策略回测盈亏展示`
+
+## 执行后修订（2026-08-30 规划者裁定）
+
+本卡与 P0-3.1/P0-3.2 已由执行者完成（提交 17fb17b…ceff446）。裁定如下：
+
+**最大回撤口径（未决问题 1）：确认「0 基线」为正式口径。** 原卡注释「峰值 -2,-2,4,4,4」有误（该口径与同卡 `test_profit_summary_all_losing` 的期望值 6 矛盾）；执行者选择的「下注前账户为 0，开局连亏计入回撤」是唯一同时满足两条断言的口径，也更符合票友直觉。卡内注释已订正，实现不动。
+
+**超范围申报十项全部接受，两项升格为先例：**
+- `draw_queries.py` 下沉（repository 817→661，re-export 兼容，循环依赖消除、延迟 import 改回模块级）——正是 P0-3 裁定备注要求的做法，作为「文件触顶就地下沉」的标准先例。
+- 卡内函数名 `run_backtest` 与实际 `backtest_strategy_lab` 不符时按实际代码执行并申报——处理正确；规划者写卡时未核实函数名，是卡的缺陷。
+- 其余八项（批量查询 `recent_draws_with_grades`、compare 旧断言更新、明细 ol→table、`NON_CONDITION_FORM_KEYS`、样式块、「最长连挂」单位取期、先行 docs 提交）均接受。
+
+**存量超限文件（未决问题 2）：不开专项拆分卡。** 十个既有超 800 行文件维持现状；政策见总纲「代码风格」新增条目——只在任务把某文件推超上限时，按 `draw_queries.py` 先例就地下沉，不做为拆而拆的专项重构。
 
 ## 验收清单
 
