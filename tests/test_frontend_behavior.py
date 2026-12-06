@@ -15,6 +15,12 @@ from lottery_luck.api import app
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
+# The fortune ritual runs on real timers (web/motion.js): at least 2200 ms before
+# the numbers land, then 1100 + 420 ms before it settles, so a manual prediction
+# takes ~3.7 s end to end. Waits on that path need room for a loaded machine;
+# they return as soon as the condition holds, so a long ceiling costs nothing.
+RITUAL_SETTLE_TIMEOUT_MS = 30_000
+
 
 def _free_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -6361,12 +6367,12 @@ def test_stale_prediction_response_does_not_overwrite_switched_game_or_history(
     browser_page.locator("#submitButton").click()
     browser_page.wait_for_function(
         "() => document.querySelector('#ritualStage').dataset.motionState === 'complete'",
-        timeout=6000,
+        timeout=RITUAL_SETTLE_TIMEOUT_MS,
     )
 
     browser_page.wait_for_function(
         "() => document.querySelector('#fortuneNumber').textContent === '03 04 05 06 07 08 09'",
-        timeout=3000,
+        timeout=RITUAL_SETTLE_TIMEOUT_MS,
     )
 
     assert browser_page.locator("#fortuneNumber").inner_text() == "03 04 05 06 07 08 09"
@@ -7037,6 +7043,7 @@ def test_manual_prediction_starts_ritual_before_slow_api_returns(
           const payload = {json.dumps(payload, ensure_ascii=False)};
           const originalFetch = window.fetch.bind(window);
           window.__slowPredictSawSignal = false;
+          window.__slowPredictResolved = false;
           window.fetch = (input, init) => {{
             const url = typeof input === "string" ? input : input?.url || "";
             if (!url.includes("/api/predict")) return originalFetch(input, init);
@@ -7046,7 +7053,10 @@ def test_manual_prediction_starts_ritual_before_slow_api_returns(
               headers: {{ "Content-Type": "application/json" }},
             }});
             return new Promise((resolve, reject) => {{
-              const timer = window.setTimeout(() => resolve(response()), 800);
+              const timer = window.setTimeout(() => {{
+                window.__slowPredictResolved = true;
+                resolve(response());
+              }}, 800);
               init?.signal?.addEventListener("abort", () => {{
                 window.clearTimeout(timer);
                 reject(new DOMException("Aborted", "AbortError"));
@@ -7065,19 +7075,32 @@ def test_manual_prediction_starts_ritual_before_slow_api_returns(
     _fill_required_form(browser_page)
     browser_page.locator("#submitButton").click()
 
-    browser_page.locator(".fortune-ritual-panel.is-ritual-running").wait_for(
-        state="visible",
-        timeout=300,
+    # Read the ritual state in the same page task as the "has the API answered"
+    # flag: that proves the ritual started first without a wall-clock budget.
+    ritual = browser_page.evaluate(
+        """() => ({
+            apiResolved: window.__slowPredictResolved,
+            running: Boolean(
+                document.querySelector('.fortune-ritual-panel.is-ritual-running')
+                    ?.checkVisibility()
+            ),
+            hookVisible: document.querySelector('.fortune-hook').checkVisibility(),
+            status: document.querySelector('#ritualStatus').textContent,
+            progress: Number(
+                document.querySelector('#ritualProgress')
+                    .style.getPropertyValue('--ritual-progress')
+            ),
+        })"""
     )
-    assert browser_page.locator(".fortune-hook").is_hidden()
-    assert "正在起盘" in browser_page.locator("#ritualStatus").inner_text()
-    assert browser_page.locator("#ritualProgress").evaluate(
-        "el => Number(el.style.getPropertyValue('--ritual-progress'))"
-    ) > 0
+    assert ritual["apiResolved"] is False
+    assert ritual["running"] is True
+    assert ritual["hookVisible"] is False
+    assert "正在起盘" in ritual["status"]
+    assert ritual["progress"] > 0
 
     browser_page.wait_for_function(
         "() => !document.querySelector('#submitButton').disabled",
-        timeout=5000,
+        timeout=RITUAL_SETTLE_TIMEOUT_MS,
     )
     assert browser_page.evaluate("() => window.__slowPredictSawSignal") is True
 
@@ -7234,7 +7257,7 @@ def test_reclicking_active_game_tab_during_request_keeps_prediction_running(
         () => window.__predictAbortCount > 0
           || document.querySelector('#fortuneNumber').textContent === '11 12 13 14 15 16 01'
         """,
-        timeout=6000,
+        timeout=RITUAL_SETTLE_TIMEOUT_MS,
     )
 
     assert browser_page.evaluate("() => window.__predictAbortCount") == 0
