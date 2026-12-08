@@ -174,7 +174,7 @@ class DeepSeekFlashProvider:
         strict_errors: bool = False,
     ) -> None:
         self.api_key = api_key if api_key is not None else os.getenv("DEEPSEEK_API_KEY")
-        self.model = model or os.getenv("DEEPSEEK_MODEL") or "deepseek-v4-flash"
+        self.model = model or os.getenv("DEEPSEEK_MODEL") or "deepseek-flash"
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self._client = client

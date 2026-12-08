@@ -103,7 +103,7 @@ python -m uvicorn lottery_luck.api:app --host 127.0.0.1 --port 8017
 
 ```bash
 DEEPSEEK_API_KEY=
-DEEPSEEK_MODEL=deepseek-v4-flash
+DEEPSEEK_MODEL=deepseek-flash
 LOTTERY_LUCK_AI_ENABLED=true
 LOTTERY_LUCK_ADMIN_TOKEN=
 LOTTERY_LUCK_AUTO_UPDATE_ENABLED=false

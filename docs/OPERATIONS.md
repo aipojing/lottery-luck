@@ -75,7 +75,7 @@ unset ADMIN_TOKEN
 
 ```bash
 DEEPSEEK_API_KEY=<在 Vercel API 项目的 secret 中配置>
-DEEPSEEK_MODEL=deepseek-v4-flash
+DEEPSEEK_MODEL=deepseek-flash
 LOTTERY_LUCK_AI_ENABLED=true
 ```
 

@@ -219,12 +219,13 @@ def test_deepseek_provider_without_api_key_falls_back_to_neutral(monkeypatch):
 
 def test_deepseek_provider_uses_flash_model_and_parses_mock_response(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
     requests = []
 
     def handler(request):
         requests.append(request)
         body = json.loads(request.content)
-        assert body["model"] == "deepseek-v4-flash"
+        assert body["model"] == "deepseek-flash"
         assert body["response_format"] == {"type": "json_object"}
         assert body["thinking"] == {"type": "disabled"}
         assert "具体号码" in body["messages"][0]["content"]
