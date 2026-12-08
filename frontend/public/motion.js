@@ -4,6 +4,7 @@
   const STEP_DELAYS = [420, 900, 1380, 1860];
   const MIN_REVEAL_MS = 2200;
   const DEFAULT_STEPS = ["定命盘", "排财格", "定财局", "取尾数", "落财号"];
+  const PAGE_ENTER_MS = 1200;
   const timers = new Set();
   const delays = new Set();
   const reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -229,7 +230,9 @@
   function enter() {
     if (reducedQuery.matches || !els.body) return;
     els.body.classList.add("is-page-entering");
-    later(() => els.body?.classList.remove("is-page-entering"), 1200);
+    // 不走 later()：起盘动画开始时会清空公共定时器，入场期间就起盘（支付回跳后的自动起盘）
+    // 会把这次移除一并清掉，入场类残留后表单面板一直自成层叠上下文，下拉菜单被结果卡片盖住。
+    window.setTimeout(() => els.body?.classList.remove("is-page-entering"), PAGE_ENTER_MS);
   }
 
   function reveal() {

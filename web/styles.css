@@ -721,6 +721,10 @@ h1 {
 }
 
 .control-panel {
+  /* 入场动画让面板自成层叠上下文，下拉菜单的 z-index 出不去；
+     面板整体抬到结果卡片之上，展开的菜单才不会被后面的卡片盖住。 */
+  position: relative;
+  z-index: 5;
   display: grid;
   grid-template-columns: 0.78fr 0.82fr 1fr 1.08fr 0.95fr 0.95fr auto;
   gap: 18px;

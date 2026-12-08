@@ -242,3 +242,18 @@ def test_paid_prediction_in_flight_is_not_abandoned_by_tab_switch(live_server_ur
     assert "完成后再切换彩种" in browser_page.locator("#generateFeedback").inner_text()
     assert browser_page.locator('button[data-game="ssq"]').get_attribute("aria-pressed") == "true"
     assert len(api.predict_bodies) == 1
+
+
+def test_auto_resumed_prediction_does_not_leave_page_entering_state(live_server_url, browser_page):
+    """回跳后自动起盘发生在入场动画期间；入场类若残留，表单面板会一直自成层叠上下文，
+    展开的下拉菜单就被后面的结果卡片盖住。"""
+    api = PaymentApi(browser_page, live_server_url, order_status="paid")
+    _open_home(browser_page, live_server_url)
+
+    _submit_and_go_to_alipay(browser_page, api)
+    _wait_for_landed_prediction(browser_page)
+
+    browser_page.wait_for_function(
+        "() => !document.body.classList.contains('is-page-entering')",
+        timeout=3000,
+    )
