@@ -10,7 +10,7 @@ playwright install chromium
 python -m uvicorn lottery_luck.api:app --host 127.0.0.1 --port 8017
 ```
 
-另开一个终端启动 Next.js Web。Web 只保存公开的 API 地址，不保存 DeepSeek、Turso 或后台令牌：
+另开一个终端启动 Next.js Web。Web 只保存公开的 API 地址，不保存 DeepSeek、支付宝、Turso 或后台令牌：
 
 ```bash
 cd frontend
@@ -74,6 +74,7 @@ unset ADMIN_TOKEN
 ### DeepSeek
 
 ```bash
+DEEPSEEK_API_KEY=<在 Vercel API 项目的 secret 中配置>
 DEEPSEEK_MODEL=deepseek-v4-flash
 LOTTERY_LUCK_AI_ENABLED=true
 ```
@@ -81,11 +82,42 @@ LOTTERY_LUCK_AI_ENABLED=true
 说明：
 
 - `LOTTERY_LUCK_AI_ENABLED=false` 会强制使用 `NullAiProvider`，用于紧急关闭第三方 AI。
-- DeepSeek API Key 由用户在首页自行配置，验证通过后保存在浏览器 Local Storage，并仅随 `/api/ai/validate` 与 `/api/predict` 请求发送；API 不落库、不记录该密钥。
-- 用户没有配置 API Key 时使用 `NullAiProvider`。
+- DeepSeek API Key 只来自 API 进程的 `DEEPSEEK_API_KEY`。首页不再有 AI 设置，API 忽略 `X-DeepSeek-Api-Key` 请求头，`/api/ai/validate` 已删除；首页打开时会清除旧版本留在浏览器的 `lotteryLuck.deepseekApiKey.v1`。
+- 未配置 `DEEPSEEK_API_KEY` 时使用 `NullAiProvider`（中性特征），并在服务端日志记 warning。
+- 密钥被 DeepSeek 拒绝时起盘返回 503 `AI_SERVICE_UNAVAILABLE`，用户只看到“AI 服务暂时不可用”；日志会提示轮换密钥。若开启了收费，本次扣掉的起盘资格会退回。
 - 启用 AI 时，第三方只接收 `game_key`、`fortune_mode`、`best_draw_date` 和 `personal_features` 派生特征。不会发送原始姓名、精确出生日期、出生时辰地支、出生地或当前城市。
 - AI 返回 payload 只允许 `element_bias`、`digit_bias`、`lucky_themes`、`explanation`、`confidence`，包含具体号码、承诺词或未知字段时降级为中性特征。
-- Vercel API 项目只配置 `DEEPSEEK_MODEL` 和 `LOTTERY_LUCK_AI_ENABLED=true`；不再配置共享的 `DEEPSEEK_API_KEY`。
+- Vercel API 项目配置 `DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL` 和 `LOTTERY_LUCK_AI_ENABLED=true`。按次收费后调用量与付费次数挂钩，建议在 DeepSeek 控制台为该密钥设置用量告警。
+
+### 按次付费（支付宝 AI 网页应用收款）
+
+开启后每次 `POST /api/predict` 起盘必须原子地消耗一笔“已付未用”的订单（`payment_orders` 表，状态 `pending → paid → used`，起盘失败退回 `paid`），没有则返回 402 `PAYMENT_REQUIRED`。没有免费次数。Vercel 没有常驻后台任务，所以只靠两条路径入账：支付宝异步通知，以及前端回跳后轮询订单时服务端主动 `alipay.trade.query` 查单（同一订单 3 秒内只查一次）。回跳地址上的参数不代表已付款；`ACQ.TRADE_NOT_EXIST` 不入账；入账要求验签通过且订单号、整数分金额、app_id（配置了则含 seller_id）、人民币一致，状态为 `TRADE_SUCCESS`/`TRADE_FINISHED`。
+
+上线清单：
+
+1. **支付宝侧（需负责人亲自操作）**：在 [aipay.alipay.com](https://aipay.alipay.com/open-flow/tech?product=AI_WEB_APP_PAY) 为应用完成「AI网页应用收款」的**产品开通**，网站页面链接填 `https://cp.aipojing.cn`（附网站授权函）。不做这一步，下单跳转与查单都会报 `insufficient-isv-permissions`（aipojing SIT 2026-12-07 实测）。
+2. 应用使用**公钥方式**加签（本项目不支持证书方式）。准备应用私钥与**支付宝公钥**（不是应用公钥）。
+3. Vercel **API 项目**配置（Production 环境，全部作为 secret/加密变量）：
+
+   | 变量 | 取值 |
+   | --- | --- |
+   | `LOTTERY_LUCK_PAYMENT_ENABLED` | `true`（最后再开，见第 5 步） |
+   | `LOTTERY_LUCK_PREDICT_PRICE_CENTS` | `100`（整数分） |
+   | `LOTTERY_LUCK_PAYMENT_NOTIFY_BASE_URL` | `https://api.aipojing.cn` |
+   | `LOTTERY_LUCK_PAYMENT_RETURN_URL` | `https://cp.aipojing.cn/` |
+   | `ALIPAY_APP_ID` | 支付宝应用 APPID |
+   | `ALIPAY_PRIVATE_KEY` | 应用私钥（PEM 或无头尾 Base64，PKCS#8/PKCS#1） |
+   | `ALIPAY_PUBLIC_KEY` | 支付宝公钥 |
+   | `ALIPAY_SELLER_ID` | 可选，16 位卖家 ID（2088 开头），配置后通知的 seller_id 必须一致 |
+   | `ALIPAY_GATEWAY_URL` | 可选，默认 `https://openapi.alipay.com/gateway.do` |
+
+   Web 项目不需要任何支付变量。
+4. **异步通知地址**：`https://api.aipojing.cn/api/payments/alipay/notify`（由服务端拼在每笔订单的 `notify_url` 里，无需在开放平台另填）。该路径必须公网可达、不被鉴权或 WAF 拦截；应答体是纯文本 `success`，其余应答支付宝会在约 25 小时内重试。
+5. 先在关闭收费的情况下部署并确认 `GET /api/payments/status` 返回 `enabled:false`，再开启 `LOTTERY_LUCK_PAYMENT_ENABLED=true` 重新部署。启动日志若出现 `payment is enabled but misconfigured`，按其中点名的变量修正。
+6. 真钱走查（建议把单价临时设为 `1` 分）：首页起盘 → 弹出“本次起盘需支付” → 支付宝付款 → 回跳首页自动起盘；再查 Turso `payment_orders` 该订单应为 `used` 且有 `alipay_trade_no`，重复通知不会多出资格。走查后把单价改回。
+7. 回退：把 `LOTTERY_LUCK_PAYMENT_ENABLED` 设回 `false` 并重新部署，起盘立即恢复免费；已付未用的订单保留在表里，重新开启后仍可使用。
+
+退款：本项目未实现退款接口。需要退款时在支付宝商家后台按支付宝交易号人工退款，并在 `payment_orders` 中把对应订单处理掉（例如对未使用的订单手工改为 `used`），避免退款后仍可起盘。
 
 ### Turso
 
@@ -129,15 +161,15 @@ TURSO_DATABASE_URL='libsql://...' TURSO_AUTH_TOKEN='...' \
 
 | 项目 | Root Directory | 环境变量 |
 | --- | --- | --- |
-| API | 仓库根目录 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `DEEPSEEK_MODEL`, `LOTTERY_LUCK_AI_ENABLED=true`, `LOTTERY_LUCK_ADMIN_TOKEN`, `CRON_SECRET`, `ALLOWED_ORIGINS`, `LOTTERY_LUCK_QUOTA_ENABLED=false` |
+| API | 仓库根目录 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `LOTTERY_LUCK_AI_ENABLED=true`, `LOTTERY_LUCK_ADMIN_TOKEN`, `CRON_SECRET`, `ALLOWED_ORIGINS`, `LOTTERY_LUCK_QUOTA_ENABLED=false`；开启收费时另加 `LOTTERY_LUCK_PAYMENT_*`、`LOTTERY_LUCK_PREDICT_PRICE_CENTS`、`ALIPAY_*` |
 | Web | `frontend` | `API_BASE_URL=https://<api-project>.vercel.app` |
 
 边界：
 
-- DeepSeek、Turso token、管理员 token 和 cron secret 只存在于 API 项目。
+- DeepSeek、支付宝密钥、Turso token、管理员 token 和 cron secret 只存在于 API 项目。
 - Web 项目只知道 API base URL，不直接连接 Turso，不保存 DeepSeek key，不暴露管理口令。
 - API 的 `ALLOWED_ORIGINS` 只放 Web 正式域名和必要的 Vercel preview 域名。
-- `LOTTERY_LUCK_QUOTA_ENABLED=false` 是生产默认值；历史商业化代码保持休眠，当前前端不调用额度、支付、会员、次数包或模拟购买接口。
+- `LOTTERY_LUCK_QUOTA_ENABLED=false` 是生产默认值；历史商业化代码（`quota.py`）保持休眠，当前前端不调用额度、会员、次数包或模拟购买接口。按次付费是独立模块，由 `LOTTERY_LUCK_PAYMENT_ENABLED` 控制，见上文。
 
 ### 自动更新
 

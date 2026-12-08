@@ -300,6 +300,13 @@ const state = {
   predictionRequestId: 0,
   predictionAbortController: null,
   planDraft: null,
+  payment: {
+    status: null,
+    busy: false,
+    checking: false,
+    orderNo: "",
+    payload: null,
+  },
   planSave: {
     generation: 0,
     saving: false,
@@ -373,15 +380,13 @@ const els = {
   analysisTrend: document.querySelector("#analysisTrend"),
   analysisShape: document.querySelector("#analysisShape"),
   analysisRecentDraws: document.querySelector("#analysisRecentDraws"),
-  aiSettingsButton: document.querySelector("#aiSettingsButton"),
-  aiSettingsLabel: document.querySelector("#aiSettingsLabel"),
-  aiSettingsDialog: document.querySelector("#aiSettingsDialog"),
-  aiSettingsForm: document.querySelector("#aiSettingsForm"),
-  deepseekApiKey: document.querySelector("#deepseekApiKey"),
-  showDeepseekApiKey: document.querySelector("#showDeepseekApiKey"),
-  aiSettingsHint: document.querySelector("#aiSettingsHint"),
-  closeAiSettingsButton: document.querySelector("#closeAiSettingsButton"),
-  clearAiSettingsButton: document.querySelector("#clearAiSettingsButton"),
+  paymentDialog: document.querySelector("#paymentDialog"),
+  paymentDialogTitle: document.querySelector("#paymentDialogTitle"),
+  paymentDialogHint: document.querySelector("#paymentDialogHint"),
+  closePaymentDialogButton: document.querySelector("#closePaymentDialogButton"),
+  cancelPaymentButton: document.querySelector("#cancelPaymentButton"),
+  recheckPaymentButton: document.querySelector("#recheckPaymentButton"),
+  confirmPaymentButton: document.querySelector("#confirmPaymentButton"),
 };
 
 function padNumber(value) {
@@ -429,116 +434,194 @@ function clientId() {
   }
 }
 
-function updateAiSettingsState() {
-  const configured = Boolean(window.LotteryAiKey?.read());
-  if (els.aiSettingsButton) {
-    els.aiSettingsButton.classList.toggle("is-configured", configured);
-    els.aiSettingsButton.setAttribute(
-      "aria-label",
-      configured ? "DeepSeek Key 已配置，打开设置" : "打开 DeepSeek AI 设置",
-    );
+// ---- 按次起盘付费 ----
+// 价格与是否收费都以 /api/payments/status 为准；回跳地址上的参数不代表已付款，
+// 只认服务端（验签后的异步通知或主动查单）给出的订单状态。
+
+async function loadPaymentStatus() {
+  try {
+    const payload = await fetchJson("/api/payments/status", { cache: "no-store" });
+    state.payment.status = window.LotteryPayment?.normalizeStatus(payload) || null;
+  } catch (error) {
+    state.payment.status = null;
   }
-  if (els.aiSettingsLabel) {
-    els.aiSettingsLabel.textContent = configured ? "AI 已配置" : "AI 设置";
+  return state.payment.status;
+}
+
+function paymentPriceLabel(priceYuan) {
+  return window.LotteryPayment?.priceLabel(priceYuan || state.payment.status?.priceYuan || "") || "";
+}
+
+function setPaymentDialog({ title, hint, isError = false, mode = "confirm" }) {
+  if (els.paymentDialogTitle && title) els.paymentDialogTitle.textContent = title;
+  if (els.paymentDialogHint) {
+    els.paymentDialogHint.textContent = hint;
+    els.paymentDialogHint.classList.toggle("error", isError);
+  }
+  const confirmLabels = { confirm: "去支付", retry: "重新支付" };
+  if (els.confirmPaymentButton) {
+    els.confirmPaymentButton.hidden = !(mode in confirmLabels);
+    els.confirmPaymentButton.textContent = confirmLabels[mode] || "去支付";
+    els.confirmPaymentButton.disabled = false;
+  }
+  if (els.recheckPaymentButton) els.recheckPaymentButton.hidden = mode !== "retry";
+  if (els.cancelPaymentButton) els.cancelPaymentButton.hidden = mode === "checking";
+}
+
+function showPaymentDialog() {
+  if (!els.paymentDialog) return;
+  if (!els.paymentDialog.open && typeof els.paymentDialog.showModal === "function") {
+    els.paymentDialog.showModal();
+  } else if (!els.paymentDialog.open) {
+    els.paymentDialog.setAttribute("open", "");
   }
 }
 
-function setAiSettingsHint(message, isError = false) {
-  if (!els.aiSettingsHint) return;
-  els.aiSettingsHint.textContent = message;
-  els.aiSettingsHint.classList.toggle("error", isError);
-}
-
-let aiSettingsBusy = false;
-
-function setAiSettingsBusy(isBusy) {
-  aiSettingsBusy = isBusy;
-  const submitButton = els.aiSettingsForm?.querySelector('button[type="submit"]');
-  if (submitButton) {
-    submitButton.disabled = isBusy;
-    submitButton.textContent = isBusy ? "正在验证" : "保存设置";
-  }
-  if (els.clearAiSettingsButton) els.clearAiSettingsButton.disabled = isBusy;
-  if (els.closeAiSettingsButton) els.closeAiSettingsButton.disabled = isBusy;
-  if (els.deepseekApiKey) els.deepseekApiKey.disabled = isBusy;
-}
-
-function closeAiSettings() {
-  if (!els.aiSettingsDialog || aiSettingsBusy) return;
-  if (typeof els.aiSettingsDialog.close === "function") {
-    els.aiSettingsDialog.close();
+function closePaymentDialog() {
+  if (!els.paymentDialog || state.payment.busy) return;
+  if (typeof els.paymentDialog.close === "function") {
+    els.paymentDialog.close();
   } else {
-    els.aiSettingsDialog.removeAttribute("open");
+    els.paymentDialog.removeAttribute("open");
   }
 }
 
-function openAiSettings({ required = false, message = "", value } = {}) {
-  if (!els.aiSettingsDialog || !els.deepseekApiKey) return;
-  els.deepseekApiKey.value = value ?? window.LotteryAiKey?.read() ?? "";
-  els.deepseekApiKey.type = "password";
-  if (els.showDeepseekApiKey) els.showDeepseekApiKey.checked = false;
-  setAiSettingsHint(
-    message || (required
-      ? "请先配置 DeepSeek API Key，再开始起盘。密钥只保存在当前浏览器。"
-      : "密钥仅保存在当前浏览器，起盘时使用。"),
-    Boolean(message),
-  );
-  if (!els.aiSettingsDialog.open && typeof els.aiSettingsDialog.showModal === "function") {
-    els.aiSettingsDialog.showModal();
-  } else if (!els.aiSettingsDialog.open) {
-    els.aiSettingsDialog.setAttribute("open", "");
-  }
-  els.deepseekApiKey.focus();
+function openPaymentConfirm(payload, priceYuan) {
+  const price = paymentPriceLabel(priceYuan);
+  state.payment.payload = { ...payload, game_key: payload?.game_key || state.activeGame };
+  setPaymentDialog({
+    title: price ? `本次起盘需支付 ${price}` : "本次起盘需先支付",
+    hint: "支付由支付宝完成，付款后会自动返回本页并继续起盘。",
+  });
+  showPaymentDialog();
 }
 
-function requireAiConfiguration() {
-  if (window.LotteryAiKey?.read()) return true;
-  setGenerateFeedback("请先配置 DeepSeek API Key，再开始起盘。", true);
-  openAiSettings({ required: true });
+async function ensurePredictionPaid() {
+  // 缓存状态（页面加载时预取）显示无需付费时立即起盘，不在点击后多等一次网络往返；
+  // 是否真的有资格以服务端为准，没有会返回 402 并打开支付对话框。
+  if (!window.LotteryPayment?.needsPayment(state.payment.status)) return true;
+  const status = await loadPaymentStatus();
+  if (!window.LotteryPayment?.needsPayment(status)) return true;
+  openPaymentConfirm(formPayload());
   return false;
 }
 
-function setupAiSettings() {
-  updateAiSettingsState();
-  els.aiSettingsButton?.addEventListener("click", openAiSettings);
-  els.closeAiSettingsButton?.addEventListener("click", closeAiSettings);
-  els.showDeepseekApiKey?.addEventListener("change", () => {
-    if (!els.deepseekApiKey) return;
-    els.deepseekApiKey.type = els.showDeepseekApiKey.checked ? "text" : "password";
-  });
-  els.aiSettingsDialog?.addEventListener("click", (event) => {
-    if (event.target === els.aiSettingsDialog) closeAiSettings();
-  });
-  els.aiSettingsForm?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    try {
-      const apiKey = window.LotteryAiKey.prepare(els.deepseekApiKey?.value || "");
-      setAiSettingsBusy(true);
-      setAiSettingsHint("正在验证 DeepSeek 连接，请稍候。");
-      await fetchJson("/api/ai/validate", {
-        method: "POST",
-        headers: { "X-DeepSeek-Api-Key": apiKey },
-      });
-      window.LotteryAiKey.save(apiKey);
-      updateAiSettingsState();
-      setAiSettingsHint("连接成功，密钥已保存到当前浏览器。");
-      setGenerateFeedback("DeepSeek API Key 已配置，可以开始起盘。");
-      window.setTimeout(closeAiSettings, 320);
-    } catch (error) {
-      setAiSettingsHint(error?.message || "验证失败，请检查密钥后重试。", true);
-    } finally {
-      setAiSettingsBusy(false);
+async function startPayment() {
+  const payload = state.payment.payload || formPayload();
+  state.payment.busy = true;
+  if (els.confirmPaymentButton) els.confirmPaymentButton.disabled = true;
+  setPaymentDialog({ hint: "正在创建支付订单，请稍候。", mode: "checking" });
+  try {
+    const result = await fetchJson("/api/payments/orders", { method: "POST" });
+    const orderNo = result?.order?.order_no;
+    if (!window.LotteryPayment.isOrderNo(orderNo) || typeof result?.pay_url !== "string") {
+      throw new Error("支付订单创建失败，请稍后重试。");
     }
+    window.LotteryPayment.savePending(orderNo, payload);
+    window.location.assign(result.pay_url);
+  } catch (error) {
+    state.payment.busy = false;
+    const message = error?.status === 429
+      ? "下单过于频繁，请稍后再试。"
+      : "支付订单创建失败，请稍后重试。";
+    setPaymentDialog({ hint: message, isError: true, mode: "confirm" });
+  }
+}
+
+function restorePendingForm(payload) {
+  if (!payload) return;
+  if (payload.game_key && payload.game_key !== state.activeGame
+    && state.games.some((game) => game.game_key === payload.game_key)) {
+    state.activeGame = payload.game_key;
+    renderTabs();
+    renderGameMeta();
+  }
+  applyRecentProfile({ ...payload, id: "payment-resume", saved_at: "" });
+}
+
+async function checkReturnedOrder(orderNo) {
+  state.payment.orderNo = orderNo;
+  state.payment.busy = true;
+  setPaymentDialog({
+    title: "正在确认支付结果",
+    hint: "正在向支付宝确认本次付款，请稍候，不要关闭页面。",
+    mode: "checking",
   });
-  els.clearAiSettingsButton?.addEventListener("click", () => {
-    try {
-      window.LotteryAiKey?.clear();
-      if (els.deepseekApiKey) els.deepseekApiKey.value = "";
-      updateAiSettingsState();
-      setAiSettingsHint("密钥已从当前浏览器清除。");
-    } catch (error) {
-      setAiSettingsHint("清除失败，请检查浏览器存储权限。", true);
+  showPaymentDialog();
+  const result = await window.LotteryPayment.pollOrder({
+    fetchOrder: () => fetchJson(`/api/payments/orders/${encodeURIComponent(orderNo)}`, {
+      cache: "no-store",
+    }),
+  });
+  state.payment.busy = false;
+  handlePollResult(orderNo, result);
+}
+
+function handlePollResult(orderNo, result) {
+  const pending = window.LotteryPayment.readPending();
+  const resumable = pending && pending.orderNo === orderNo ? pending : null;
+  if (result.status === "paid") {
+    window.LotteryPayment.clearPending();
+    closePaymentDialog();
+    if (!resumable) {
+      setGenerateFeedback("支付已确认，填写资料后点击开始起盘即可使用本次起盘。");
+      return;
     }
+    restorePendingForm(resumable.payload);
+    if (validatePredictForm()) predict({ userInitiated: true });
+    return;
+  }
+  if (result.status === "used") {
+    window.LotteryPayment.clearPending();
+    closePaymentDialog();
+    if (resumable) restorePendingForm(resumable.payload);
+    setGenerateFeedback("这笔订单已用于一次起盘，如需再次起盘请重新支付。");
+    return;
+  }
+  if (resumable) state.payment.payload = resumable.payload;
+  const hint = result.status === "missing"
+    ? "没有找到这笔订单，请重新支付。"
+    : "暂未确认到支付结果。如已付款，请稍后点“重新查询”；未付款可点“重新支付”。";
+  setPaymentDialog({ title: "支付结果待确认", hint, isError: true, mode: "retry" });
+}
+
+function resumePaymentReturn() {
+  const orderNo = window.LotteryPayment?.orderNoFromSearch(window.location.search);
+  if (!orderNo) return;
+  try {
+    window.history.replaceState(null, "", window.LotteryPayment.urlWithoutReturnParams(window.location.href));
+  } catch (error) {
+    // 地址栏清理失败不影响确认支付结果。
+  }
+  const pending = window.LotteryPayment.readPending();
+  if (pending && pending.orderNo === orderNo) restorePendingForm(pending.payload);
+  checkReturnedOrder(orderNo);
+}
+
+function paidPredictionInFlight() {
+  return Boolean(state.payment.status?.enabled && state.predictionAbortController);
+}
+
+function resetAfterAbandonedPayment(event) {
+  // 在支付宝页面点浏览器“返回”会从往返缓存恢复本页，此时对话框还停在“创建订单中”。
+  if (!event.persisted || !state.payment.busy) return;
+  state.payment.busy = false;
+  setPaymentDialog({ hint: "尚未完成支付。可重新发起支付，或关闭后修改资料。", isError: true });
+}
+
+function setupPaymentDialog() {
+  window.addEventListener("pageshow", resetAfterAbandonedPayment);
+  els.confirmPaymentButton?.addEventListener("click", startPayment);
+  els.recheckPaymentButton?.addEventListener("click", () => {
+    if (state.payment.orderNo) checkReturnedOrder(state.payment.orderNo);
+  });
+  els.cancelPaymentButton?.addEventListener("click", closePaymentDialog);
+  els.closePaymentDialogButton?.addEventListener("click", closePaymentDialog);
+  els.paymentDialog?.addEventListener("cancel", (event) => {
+    if (state.payment.busy) event.preventDefault();
+  });
+  els.paymentDialog?.addEventListener("click", (event) => {
+    if (event.target === els.paymentDialog) closePaymentDialog();
   });
 }
 
@@ -1925,6 +2008,7 @@ async function fetchJson(url, options = {}) {
     const error = new Error(message);
     error.status = response.status;
     error.code = typeof detail === "object" ? detail?.code || "" : "";
+    error.detail = detail && typeof detail === "object" ? detail : null;
     throw error;
   }
   if (payload !== null) return payload;
@@ -2557,9 +2641,7 @@ async function predict({ userInitiated = false } = {}) {
   try {
     const payload = normalizePredictionPayload(await fetchJson("/api/predict", {
       method: "POST",
-      headers: window.LotteryAiKey?.withPredictionHeader({
-        "Content-Type": "application/json",
-      }) || { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(requestPayload),
       signal: abortController.signal,
     }));
@@ -2573,6 +2655,7 @@ async function predict({ userInitiated = false } = {}) {
     }
     if (!isLatestRequest()) return;
     renderPrediction(payload);
+    if (state.payment.status?.enabled) loadPaymentStatus();
     if (userInitiated && payload.game_key === "3d") {
       activatePlanDraft(payload, requestContext);
     }
@@ -2600,16 +2683,9 @@ async function predict({ userInitiated = false } = {}) {
       els.predictionResults.classList.remove("is-generating");
       els.predictionResults.hidden = !requestContext.hadVisibleResults;
     }
-    if (error?.code === "AI_KEY_INVALID") {
-      const rejectedKey = window.LotteryAiKey?.read() || "";
-      window.LotteryAiKey?.clear();
-      updateAiSettingsState();
-      setGenerateFeedback("DeepSeek API Key 已失效，请重新配置后再起盘。", true);
-      openAiSettings({
-        required: true,
-        message: "这个 DeepSeek API Key 无效或已失效，请检查后重新保存。",
-        value: rejectedKey,
-      });
+    if (error?.code === "PAYMENT_REQUIRED") {
+      setGenerateFeedback("本次起盘需先完成支付，已保留当前资料。", true);
+      openPaymentConfirm(requestPayload, error.detail?.price_yuan);
     } else if (["AI_SERVICE_UNAVAILABLE", "AI_RESPONSE_INVALID"].includes(error?.code)) {
       setGenerateFeedback(`${error.message} 已保留当前资料和上次结果。`, true);
     } else {
@@ -2632,6 +2708,11 @@ els.gameTabs.addEventListener("click", (event) => {
   if (!button) return;
   const nextGame = button.dataset.game;
   if (!nextGame || nextGame === state.activeGame) return;
+  if (paidPredictionInFlight()) {
+    // 已付费的起盘在服务端照常完成并消耗次数，中途切换会白白丢掉结果。
+    setGenerateFeedback("本次起盘进行中，完成后再切换彩种。");
+    return;
+  }
   state.predictionAbortController?.abort();
   state.predictionAbortController = null;
   state.predictionRequestId += 1;
@@ -2653,21 +2734,23 @@ if (els.analysisWindowTabs) {
   });
 }
 
-els.submitButton?.addEventListener("click", (event) => {
-  if (requireAiConfiguration()) return;
+els.predictForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-});
-
-els.predictForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (!requireAiConfiguration()) return;
+  if (state.payment.checking || paidPredictionInFlight()) return;
   if (!validatePredictForm()) return;
+  state.payment.checking = true;
+  try {
+    if (!(await ensurePredictionPaid())) return;
+  } finally {
+    state.payment.checking = false;
+  }
   predict({ userInitiated: true });
 });
 
 setupCustomSelects();
 setupFortuneModes();
-setupAiSettings();
+setupPaymentDialog();
+window.LotteryPayment?.clearLegacyAiKey();
 setupPlanSyncListener();
 renderRecentProfiles();
 renderFortuneHistory();
@@ -2692,7 +2775,9 @@ if (hasAnalysisWorkbench()) renderAnalysisWindowTabs();
 window.FortuneMotion?.enter();
 window.FortuneMotion?.reveal();
 
+loadPaymentStatus();
 loadGames().then(() => {
   renderIdlePrediction();
   reviewFortuneHistory();
+  resumePaymentReturn();
 });

@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lottery_luck import scheduler
-from lottery_luck.ai_features import AiAuthenticationError, AiFeature
+from lottery_luck.ai_features import AiAuthenticationError
 from lottery_luck.api import app, get_repository
 from lottery_luck.repository import LotteryRepository
 
@@ -2064,9 +2064,14 @@ def test_predict_ssq_returns_valid_payload_without_deepseek_key(monkeypatch):
     assert "财运" in payload["ritual_summary"]
 
 
-def test_predict_without_deepseek_key_explains_missing_configuration(monkeypatch):
+def test_predict_without_server_deepseek_key_uses_neutral_features(monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("LOTTERY_LUCK_AI_ENABLED", raising=False)
+
+    def fail_if_constructed(*args, **kwargs):
+        raise AssertionError("DeepSeek provider requires the server key")
+
+    monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", fail_if_constructed)
 
     response = client.post(
         "/api/predict",
@@ -2078,18 +2083,21 @@ def test_predict_without_deepseek_key_explains_missing_configuration(monkeypatch
     )
 
     assert response.status_code == 200
-    assert "请在 AI 设置中配置 DeepSeek API Key" in response.json()["personal_basis"][
-        "ai_explanation"
-    ]
+    basis = response.json()["personal_basis"]
+    assert basis["ai_enabled"] is False
+    assert basis["ai_explanation"]
+    assert "AI 设置" not in basis["ai_explanation"]
+    assert "API Key" not in basis["ai_explanation"]
 
 
 def test_predict_accepts_calendar_type_and_sends_minimized_features_to_ai_provider(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "server-secret")
     monkeypatch.delenv("LOTTERY_LUCK_AI_ENABLED", raising=False)
     contexts = []
 
     class FakeDeepSeekProvider:
         def __init__(self, *, api_key, strict_errors):
-            assert api_key == "user-secret"
+            assert api_key == "server-secret"
             assert strict_errors is True
 
         def extract(self, context):
@@ -2111,7 +2119,6 @@ def test_predict_accepts_calendar_type_and_sends_minimized_features_to_ai_provid
             "birth_date": "1990-05-17",
             "calendar_type": "lunar",
         },
-        headers={"X-DeepSeek-Api-Key": "user-secret"},
     )
 
     assert response.status_code == 200
@@ -2250,10 +2257,10 @@ def test_predict_blank_name_returns_422():
     assert response.status_code == 422
 
 
-def test_user_deepseek_key_header_constructs_provider_and_closes_it(
+def test_server_deepseek_key_constructs_provider_and_ignores_user_header(
     monkeypatch,
 ):
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "server-key-must-not-be-used")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "  server-secret  ")
     monkeypatch.delenv("LOTTERY_LUCK_AI_ENABLED", raising=False)
     events = []
 
@@ -2278,124 +2285,63 @@ def test_user_deepseek_key_header_constructs_provider_and_closes_it(
             "name": "张三",
             "birth_date": "1990-05-17",
         },
-        headers={"X-DeepSeek-Api-Key": "  user-secret  "},
+        headers={"X-DeepSeek-Api-Key": "user-secret-must-be-ignored"},
     )
 
     assert response.status_code == 200
-    assert events == [("constructed", "user-secret", True), "closed"]
+    assert events == [("constructed", "server-secret", True), "closed"]
 
 
-def test_ai_key_validation_only_succeeds_after_provider_accepts_key(monkeypatch):
-    monkeypatch.delenv("LOTTERY_LUCK_AI_ENABLED", raising=False)
-    events = []
-
-    class FakeDeepSeekProvider:
-        def __init__(self, *, api_key, strict_errors):
-            events.append(("constructed", api_key, strict_errors))
-
-        def extract(self, context):
-            events.append(("validated", context))
-            return AiFeature(
-                enabled=True,
-                element_bias={
-                    "wood": 0.2,
-                    "fire": 0.2,
-                    "earth": 0.2,
-                    "metal": 0.2,
-                    "water": 0.2,
-                },
-                digit_bias={str(digit): 0.1 for digit in range(10)},
-                lucky_themes=["平衡"],
-                explanation="仅用于连接验证。",
-                confidence=0.1,
-            )
-
-        def close(self):
-            events.append("closed")
-
-    monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", FakeDeepSeekProvider)
-
-    response = client.post(
-        "/api/ai/validate",
-        headers={"X-DeepSeek-Api-Key": "  user-secret  "},
-    )
-
-    assert response.status_code == 200
-    assert response.json() == {"valid": True}
-    assert events == [
-        ("constructed", "user-secret", True),
-        ("validated", {"purpose": "credential_validation"}),
-        "closed",
-    ]
-
-
-def test_ai_key_validation_rejects_invalid_credentials_without_echoing_key(monkeypatch):
-    monkeypatch.delenv("LOTTERY_LUCK_AI_ENABLED", raising=False)
-    secret = "invalid-user-secret"
-
-    class FakeDeepSeekProvider:
-        def __init__(self, *, api_key, strict_errors):
-            assert api_key == secret
-            assert strict_errors is True
-
-        def extract(self, context):
-            raise AiAuthenticationError
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", FakeDeepSeekProvider)
-
-    response = client.post(
-        "/api/ai/validate",
-        headers={"X-DeepSeek-Api-Key": secret},
-    )
-
-    assert response.status_code == 401
-    assert response.json()["detail"]["code"] == "AI_KEY_INVALID"
-    assert secret not in response.text
-
-
-def test_predict_rejects_invalid_user_ai_key_instead_of_returning_neutral_success(
-    monkeypatch,
-):
-    monkeypatch.delenv("LOTTERY_LUCK_AI_ENABLED", raising=False)
-
-    class FakeDeepSeekProvider:
-        def __init__(self, *, api_key, strict_errors):
-            assert api_key == "invalid-key"
-            assert strict_errors is True
-
-        def extract(self, context):
-            raise AiAuthenticationError
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", FakeDeepSeekProvider)
-
-    response = client.post(
-        "/api/predict",
-        json={
-            "game_key": "ssq",
-            "name": "张三",
-            "birth_date": "1990-05-17",
-        },
-        headers={"X-DeepSeek-Api-Key": "invalid-key"},
-    )
-
-    assert response.status_code == 401
-    assert response.json()["detail"]["code"] == "AI_KEY_INVALID"
-
-
-def test_server_deepseek_key_is_not_used_without_user_header(monkeypatch):
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "server-key-must-not-be-used")
+def test_user_supplied_deepseek_key_header_is_never_used(monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("LOTTERY_LUCK_AI_ENABLED", raising=False)
 
     def fail_if_constructed(*args, **kwargs):
-        raise AssertionError("DeepSeek provider should require a user key header")
+        raise AssertionError("a browser-supplied key must never reach DeepSeek")
 
     monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", fail_if_constructed)
+
+    for header_value in ("user-secret", "s" * 513):
+        response = client.post(
+            "/api/predict",
+            json={
+                "game_key": "ssq",
+                "name": "张三",
+                "birth_date": "1990-05-17",
+            },
+            headers={"X-DeepSeek-Api-Key": header_value},
+        )
+        assert response.status_code == 200
+        assert response.json()["personal_basis"]["ai_enabled"] is False
+        assert header_value not in response.text
+
+
+def test_ai_key_validation_endpoint_is_removed():
+    response = client.post(
+        "/api/ai/validate",
+        headers={"X-DeepSeek-Api-Key": "user-secret"},
+    )
+
+    assert response.status_code in {404, 405}
+
+
+def test_invalid_server_ai_key_is_reported_without_asking_user_to_reconfigure(
+    monkeypatch,
+):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "revoked-server-key")
+    monkeypatch.delenv("LOTTERY_LUCK_AI_ENABLED", raising=False)
+
+    class FakeDeepSeekProvider:
+        def __init__(self, *, api_key, strict_errors):
+            assert strict_errors is True
+
+        def extract(self, context):
+            raise AiAuthenticationError("401 from upstream: invalid api key sk-xxx")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", FakeDeepSeekProvider)
 
     response = client.post(
         "/api/predict",
@@ -2406,14 +2352,18 @@ def test_server_deepseek_key_is_not_used_without_user_header(monkeypatch):
         },
     )
 
-    assert response.status_code == 200
-    assert response.json()["personal_basis"]["ai_enabled"] is False
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail["code"] == "AI_SERVICE_UNAVAILABLE"
+    for leaked in ("重新配置", "Key", "revoked-server-key", "upstream", "sk-xxx"):
+        assert leaked not in response.text
 
 
 def test_explicit_ai_switch_false_disables_deepseek_provider(
     monkeypatch,
 ):
     monkeypatch.setenv("LOTTERY_LUCK_AI_ENABLED", "false")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "server-secret")
 
     def fail_if_constructed(*args, **kwargs):
         raise AssertionError("DeepSeek provider should not be constructed")
@@ -2427,7 +2377,6 @@ def test_explicit_ai_switch_false_disables_deepseek_provider(
             "name": "张三",
             "birth_date": "1990-05-17",
         },
-        headers={"X-DeepSeek-Api-Key": "user-secret"},
     )
 
     assert response.status_code == 200
@@ -2436,6 +2385,7 @@ def test_explicit_ai_switch_false_disables_deepseek_provider(
 
 def test_explicit_ai_switch_constructs_provider_and_closes_it(monkeypatch):
     monkeypatch.setenv("LOTTERY_LUCK_AI_ENABLED", "true")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "server-secret")
     events = []
 
     class FakeDeepSeekProvider:
@@ -2459,29 +2409,10 @@ def test_explicit_ai_switch_constructs_provider_and_closes_it(monkeypatch):
             "name": "张三",
             "birth_date": "1990-05-17",
         },
-        headers={"X-DeepSeek-Api-Key": "user-secret"},
     )
 
     assert response.status_code == 200
-    assert events == [("constructed", "user-secret", True), "closed"]
-
-
-def test_oversized_user_deepseek_key_is_rejected_without_echoing_value(monkeypatch):
-    monkeypatch.delenv("LOTTERY_LUCK_AI_ENABLED", raising=False)
-    secret = "s" * 513
-
-    response = client.post(
-        "/api/predict",
-        json={
-            "game_key": "ssq",
-            "name": "张三",
-            "birth_date": "1990-05-17",
-        },
-        headers={"X-DeepSeek-Api-Key": secret},
-    )
-
-    assert response.status_code == 400
-    assert secret not in response.text
+    assert events == [("constructed", "server-secret", True), "closed"]
 
 
 def test_dependency_override_can_supply_repository():

@@ -1,0 +1,392 @@
+"""按次付费接口：下单、查单结算、异步通知、资格查询。全部使用假网关与临时库。"""
+
+from __future__ import annotations
+
+import sqlite3
+from urllib.parse import urlencode
+
+import pytest
+from alipay_fakes import (
+    TEST_APP_ID,
+    TEST_SELLER_ID,
+    FakeAlipayGateway,
+    KeySet,
+    generate_key,
+    query_params_of,
+    signed_notification,
+    trade_not_exist_node,
+    trade_query_node,
+)
+from fastapi.testclient import TestClient
+
+from lottery_luck.api import app, get_repository
+from lottery_luck.payment_routes import get_alipay_transport
+from lottery_luck.repository import LotteryRepository
+
+CLIENT = "client-aaaaaaaa-0001"
+OTHER_CLIENT = "client-bbbbbbbb-0002"
+NOTIFY_PATH = "/api/payments/alipay/notify"
+
+
+@pytest.fixture(scope="module")
+def keys() -> KeySet:
+    return KeySet(app_key=generate_key(), alipay_key=generate_key())
+
+
+@pytest.fixture()
+def repo(tmp_path):
+    return LotteryRepository(tmp_path / "payments.sqlite")
+
+
+@pytest.fixture()
+def gateway(keys):
+    return FakeAlipayGateway(keys)
+
+
+@pytest.fixture()
+def payment_env(monkeypatch, keys):
+    for name, value in keys.env().items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("LOTTERY_LUCK_PAYMENT_ENABLED", "true")
+    monkeypatch.setenv("LOTTERY_LUCK_PAYMENT_NOTIFY_BASE_URL", "https://api.example.com/")
+    monkeypatch.setenv("LOTTERY_LUCK_PAYMENT_RETURN_URL", "https://cp.example.com/")
+    monkeypatch.delenv("LOTTERY_LUCK_PREDICT_PRICE_CENTS", raising=False)
+    monkeypatch.delenv("ALIPAY_SELLER_ID", raising=False)
+    monkeypatch.delenv("ALIPAY_GATEWAY_URL", raising=False)
+
+
+@pytest.fixture()
+def client(repo, gateway, payment_env):
+    app.dependency_overrides[get_repository] = lambda: repo
+    app.dependency_overrides[get_alipay_transport] = lambda: gateway
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.pop(get_repository, None)
+        app.dependency_overrides.pop(get_alipay_transport, None)
+
+
+def _create(client, client_id=CLIENT):
+    response = client.post("/api/payments/orders", headers={"X-Lottery-Client-Id": client_id})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _get(client, order_no, client_id=CLIENT):
+    return client.get(
+        f"/api/payments/orders/{order_no}", headers={"X-Lottery-Client-Id": client_id}
+    )
+
+
+def _notify(client, params):
+    return client.post(
+        NOTIFY_PATH,
+        content=urlencode(params),
+        headers={"Content-Type": "application/x-www-form-urlencoded; charset=utf-8"},
+    )
+
+
+def _status_of(repo, order_no):
+    with sqlite3.connect(repo.db_path) as connection:
+        row = connection.execute(
+            "SELECT status, alipay_trade_no FROM payment_orders WHERE order_no = ?", (order_no,)
+        ).fetchone()
+    return row
+
+
+# ---------------------------------------------------------------- 开关
+
+
+def test_payment_routes_are_hidden_when_disabled(monkeypatch, repo):
+    monkeypatch.delenv("LOTTERY_LUCK_PAYMENT_ENABLED", raising=False)
+    app.dependency_overrides[get_repository] = lambda: repo
+    try:
+        plain = TestClient(app)
+        headers = {"X-Lottery-Client-Id": CLIENT}
+        assert plain.post("/api/payments/orders", headers=headers).status_code == 404
+        assert plain.get("/api/payments/orders/LL000000000000", headers=headers).status_code == 404
+        assert plain.post(NOTIFY_PATH, content="a=b").status_code == 404
+        status = plain.get("/api/payments/status", headers=headers)
+    finally:
+        app.dependency_overrides.pop(get_repository, None)
+    assert status.status_code == 200
+    assert status.json()["enabled"] is False
+
+
+def test_status_reports_price_and_credits(client):
+    response = client.get("/api/payments/status", headers={"X-Lottery-Client-Id": CLIENT})
+    assert response.status_code == 200
+    assert response.json() == {
+        "enabled": True,
+        "price_cents": 100,
+        "price_yuan": "1.00",
+        "available_credits": 0,
+    }
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_price_comes_from_environment(client, monkeypatch):
+    monkeypatch.setenv("LOTTERY_LUCK_PREDICT_PRICE_CENTS", "250")
+    body = _create(client)
+    assert body["order"]["amount_cents"] == 250
+    assert body["order"]["amount_yuan"] == "2.50"
+    assert '"total_amount":"2.50"' in query_params_of(body["pay_url"])["biz_content"]
+
+
+@pytest.mark.parametrize("price", ["0", "-1", "1.5", "abc", "100001"])
+def test_invalid_price_configuration_fails_closed(client, monkeypatch, price):
+    monkeypatch.setenv("LOTTERY_LUCK_PREDICT_PRICE_CENTS", price)
+    response = client.post("/api/payments/orders", headers={"X-Lottery-Client-Id": CLIENT})
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "PAYMENT_UNAVAILABLE"
+
+
+def test_missing_alipay_configuration_is_503_without_leaking(client, monkeypatch):
+    monkeypatch.delenv("ALIPAY_PRIVATE_KEY")
+    response = client.post("/api/payments/orders", headers={"X-Lottery-Client-Id": CLIENT})
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "PAYMENT_UNAVAILABLE"
+    assert "ALIPAY" not in response.text
+
+
+# ---------------------------------------------------------------- 下单
+
+
+def test_create_order_returns_signed_page_pay_link(client, repo):
+    body = _create(client)
+
+    order = body["order"]
+    assert order["status"] == "pending"
+    assert order["amount_cents"] == 100
+    assert order["order_no"].startswith("LL")
+    params = query_params_of(body["pay_url"])
+    assert params["method"] == "alipay.trade.page.pay"
+    assert params["app_id"] == TEST_APP_ID
+    assert params["notify_url"] == "https://api.example.com/api/payments/alipay/notify"
+    assert params["return_url"] == f"https://cp.example.com/?payment_order={order['order_no']}"
+    assert '"product_code":"FAST_INSTANT_TRADE_PAY"' in params["biz_content"]
+    assert _status_of(repo, order["order_no"]) == ("pending", None)
+
+
+def test_create_order_requires_valid_client_id(client):
+    assert client.post("/api/payments/orders").status_code == 400
+    bad = client.post("/api/payments/orders", headers={"X-Lottery-Client-Id": "x" * 200})
+    assert bad.status_code == 400
+    short = client.post("/api/payments/orders", headers={"X-Lottery-Client-Id": "ab"})
+    assert short.status_code == 400
+
+
+def test_create_order_is_rate_limited(client):
+    statuses = [
+        client.post("/api/payments/orders", headers={"X-Lottery-Client-Id": CLIENT}).status_code
+        for _ in range(25)
+    ]
+    assert statuses.count(201) == 20
+    assert statuses[-1] == 429
+
+
+def test_order_numbers_are_unique(client):
+    numbers = {_create(client)["order"]["order_no"] for _ in range(5)}
+    assert len(numbers) == 5
+
+
+# ---------------------------------------------------------------- 查单
+
+
+def test_get_order_of_another_client_is_not_found(client, gateway):
+    order_no = _create(client)["order"]["order_no"]
+    response = _get(client, order_no, client_id=OTHER_CLIENT)
+    assert response.status_code == 404
+    assert gateway.calls == []
+
+
+def test_get_order_rejects_malformed_order_no(client):
+    assert _get(client, "bad!order").status_code == 404
+
+
+def test_get_pending_order_settles_when_alipay_confirms_payment(client, gateway, repo):
+    order_no = _create(client)["order"]["order_no"]
+    gateway.nodes["alipay.trade.query"] = trade_query_node(order_no)
+
+    response = _get(client, order_no)
+
+    assert response.status_code == 200
+    assert response.json()["order"]["status"] == "paid"
+    assert response.json()["available_credits"] == 1
+    assert _status_of(repo, order_no) == ("paid", "2026120822001400000000000002")
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_trade_not_exist_before_payment_does_not_settle(client, gateway, repo):
+    order_no = _create(client)["order"]["order_no"]
+    gateway.nodes["alipay.trade.query"] = trade_not_exist_node(order_no)
+
+    response = _get(client, order_no)
+
+    assert response.status_code == 200
+    assert response.json()["order"]["status"] == "pending"
+    assert response.json()["available_credits"] == 0
+    assert _status_of(repo, order_no) == ("pending", None)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"total_amount": "0.01"},
+        {"trade_status": "WAIT_BUYER_PAY"},
+        {"trade_status": "TRADE_CLOSED"},
+        {"trans_currency": "USD"},
+        {"trade_no": ""},
+    ],
+)
+def test_query_that_does_not_prove_full_payment_does_not_settle(client, gateway, repo, fields):
+    order_no = _create(client)["order"]["order_no"]
+    gateway.nodes["alipay.trade.query"] = trade_query_node(order_no, **fields)
+
+    assert _get(client, order_no).json()["order"]["status"] == "pending"
+    assert _status_of(repo, order_no)[0] == "pending"
+
+
+def test_query_with_forged_signature_does_not_settle(client, gateway, repo, keys):
+    order_no = _create(client)["order"]["order_no"]
+    forged = FakeAlipayGateway(KeySet(app_key=keys.app_key, alipay_key=generate_key()))
+    gateway.raw_bodies["alipay.trade.query"] = forged.signed_body(
+        "alipay.trade.query", trade_query_node(order_no)
+    )
+
+    response = _get(client, order_no)
+
+    assert response.status_code == 200
+    assert response.json()["order"]["status"] == "pending"
+    assert _status_of(repo, order_no)[0] == "pending"
+
+
+def test_query_gateway_failure_keeps_order_pending(client, gateway):
+    order_no = _create(client)["order"]["order_no"]
+    gateway.raw_bodies["alipay.trade.query"] = "not json"
+    response = _get(client, order_no)
+    assert response.status_code == 200
+    assert response.json()["order"]["status"] == "pending"
+
+
+def test_query_is_throttled_between_polls(client, gateway):
+    order_no = _create(client)["order"]["order_no"]
+    gateway.nodes["alipay.trade.query"] = trade_not_exist_node(order_no)
+    _get(client, order_no)
+    _get(client, order_no)
+    assert len([c for c in gateway.calls if c["method"] == "alipay.trade.query"]) == 1
+
+
+def test_paid_order_is_not_queried_again(client, gateway):
+    order_no = _create(client)["order"]["order_no"]
+    gateway.nodes["alipay.trade.query"] = trade_query_node(order_no)
+    _get(client, order_no)
+    _get(client, order_no)
+    assert len(gateway.calls) == 1
+
+
+# ---------------------------------------------------------------- 异步通知
+
+
+def test_notify_with_valid_signature_marks_paid(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+
+    response = _notify(client, signed_notification(keys, out_trade_no=order_no))
+
+    assert response.status_code == 200
+    assert response.text == "success"
+    assert response.headers["content-type"].startswith("text/plain")
+    assert _status_of(repo, order_no) == ("paid", "2026120822001400000000000001")
+
+
+def test_duplicate_notify_is_idempotent(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    params = signed_notification(keys, out_trade_no=order_no)
+
+    first = _notify(client, params)
+    second = _notify(client, params)
+
+    assert first.text == second.text == "success"
+    status = client.get("/api/payments/status", headers={"X-Lottery-Client-Id": CLIENT})
+    assert status.json()["available_credits"] == 1
+
+
+def test_notify_after_order_was_used_does_not_restore_credit(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    params = signed_notification(keys, out_trade_no=order_no)
+    _notify(client, params)
+    assert repo.claim_prediction_credit(CLIENT) == order_no
+
+    assert _notify(client, params).text == "success"
+    assert _status_of(repo, order_no)[0] == "used"
+
+
+def test_notify_with_forged_signature_is_rejected(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    forged = KeySet(app_key=keys.app_key, alipay_key=generate_key())
+
+    response = _notify(client, signed_notification(forged, out_trade_no=order_no))
+
+    assert response.status_code == 400
+    assert response.text == "fail"
+    assert _status_of(repo, order_no)[0] == "pending"
+
+
+def test_notify_with_amount_mismatch_is_rejected(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+
+    response = _notify(client, signed_notification(keys, out_trade_no=order_no, total_amount="0.01"))
+
+    assert response.text == "fail"
+    assert _status_of(repo, order_no)[0] == "pending"
+
+
+def test_notify_for_another_app_is_rejected(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    params = signed_notification(keys, out_trade_no=order_no, app_id="2021999999999999")
+
+    response = _notify(client, params)
+
+    assert response.text == "fail"
+    assert _status_of(repo, order_no)[0] == "pending"
+
+
+def test_notify_for_another_seller_is_rejected_when_configured(client, keys, repo, monkeypatch):
+    monkeypatch.setenv("ALIPAY_SELLER_ID", TEST_SELLER_ID)
+    order_no = _create(client)["order"]["order_no"]
+    params = signed_notification(keys, out_trade_no=order_no, seller_id="2088999999999999")
+
+    assert _notify(client, params).text == "fail"
+    assert _status_of(repo, order_no)[0] == "pending"
+
+
+def test_notify_for_unknown_order_is_not_acknowledged(client, keys):
+    response = _notify(client, signed_notification(keys, out_trade_no="LLunknown000000000000000000"))
+    assert response.text == "fail"
+
+
+def test_notify_waiting_status_is_acknowledged_without_settling(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    params = signed_notification(keys, out_trade_no=order_no, trade_status="WAIT_BUYER_PAY")
+    assert _notify(client, params).text == "success"
+    assert _status_of(repo, order_no)[0] == "pending"
+
+
+def test_notify_with_duplicate_fields_is_rejected(client, keys):
+    order_no = _create(client)["order"]["order_no"]
+    body = urlencode(signed_notification(keys, out_trade_no=order_no)) + "&total_amount=1.00"
+    response = client.post(
+        NOTIFY_PATH,
+        content=body,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert response.text == "fail"
+
+
+def test_notify_with_different_trade_no_for_paid_order_keeps_first(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    _notify(client, signed_notification(keys, out_trade_no=order_no))
+    second = signed_notification(keys, out_trade_no=order_no, trade_no="2026120822001400000000009999")
+
+    assert _notify(client, second).text == "success"
+    assert _status_of(repo, order_no) == ("paid", "2026120822001400000000000001")

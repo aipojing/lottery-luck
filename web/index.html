@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>数运合参 · 玄金私享盘</title>
     <link rel="icon" href="./assets/black-gold-stone.png" type="image/png" />
-    <link rel="stylesheet" href="./styles.css?v=20260810-history-drawer-v1" />
+    <link rel="stylesheet" href="./styles.css?v=20261208-pay-per-predict-v1" />
     <link rel="stylesheet" href="./motion.css?v=20260712-cinematic-v1" />
   </head>
   <body class="home-page">
@@ -38,46 +38,30 @@
             <a class="page-link active" href="./" aria-current="page">预测首页</a>
             <a class="page-link" id="analysisEntry" href="./analysis.html?game=ssq&view=data">研究中心</a>
             <a class="page-link" href="./tools.html?game=ssq&tool=quick">选号工具</a>
-            <button class="page-link ai-settings-trigger" id="aiSettingsButton" type="button">
-              <span class="ai-status-dot" aria-hidden="true"></span>
-              <span id="aiSettingsLabel">AI 设置</span>
-            </button>
           </nav>
         </div>
       </header>
 
-      <dialog class="ai-settings-dialog" id="aiSettingsDialog" aria-labelledby="aiSettingsTitle">
-        <form class="ai-settings-form" id="aiSettingsForm" method="dialog">
-          <div class="ai-settings-head">
+      <dialog class="payment-dialog" id="paymentDialog" aria-labelledby="paymentDialogTitle">
+        <div class="payment-dialog-body">
+          <div class="payment-dialog-head">
             <div>
-              <p>AI 服务</p>
-              <h2 id="aiSettingsTitle">连接 DeepSeek</h2>
+              <p>按次起盘</p>
+              <h2 id="paymentDialogTitle">本次起盘需先支付</h2>
             </div>
-            <button class="text-action" id="closeAiSettingsButton" type="button">关闭</button>
+            <button class="text-action" id="closePaymentDialogButton" type="button">关闭</button>
           </div>
-          <label class="ai-key-field" for="deepseekApiKey">
-            <span>API Key</span>
-            <input
-              id="deepseekApiKey"
-              type="password"
-              maxlength="512"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="sk-..."
-            />
-          </label>
-          <label class="ai-key-visibility">
-            <input id="showDeepseekApiKey" type="checkbox" />
-            <span>显示密钥</span>
-          </label>
-          <p class="ai-settings-hint" id="aiSettingsHint" role="status">
-            密钥仅保存在当前浏览器，起盘时使用。
+          <p class="payment-dialog-hint" id="paymentDialogHint" role="status">
+            支付由支付宝完成，付款后会自动返回本页并继续起盘。
           </p>
-          <div class="ai-settings-actions">
-            <button class="text-action danger" id="clearAiSettingsButton" type="button">清除密钥</button>
-            <button class="primary-action small" type="submit">保存设置</button>
+          <div class="payment-dialog-actions">
+            <button class="text-action" id="cancelPaymentButton" type="button">取消</button>
+            <span class="payment-dialog-buttons">
+              <button class="text-action" id="recheckPaymentButton" type="button" hidden>重新查询</button>
+              <button class="primary-action small" id="confirmPaymentButton" type="button">去支付</button>
+            </span>
           </div>
-        </form>
+        </div>
       </dialog>
 
       <button
@@ -479,9 +463,9 @@
       </section>
     </dialog>
 
-    <script src="./ai-key.js?v=20260809-user-ai-key-v1" defer></script>
+    <script src="./payment.js?v=20261208-pay-per-predict-v1" defer></script>
     <script src="./motion.js?v=20260712-cinematic-v1" defer></script>
     <script src="./product-client.js?v=20260713-product-client-v2" defer></script>
-    <script src="./app.js?v=20260810-history-drawer-v1" defer></script>
+    <script src="./app.js?v=20261208-pay-per-predict-v1" defer></script>
   </body>
 </html>

@@ -22,12 +22,13 @@
 - 开奖详情页：每期号码、奖池滚存、当期销量、各奖级注数与单注奖金、一等奖地区分布，支持翻页与期号查询（/draw.html）。
 - 选号工具（唯一的号码生成与执行入口）：快速选号、锁号排除、复式、胆拖/组选包号、条件选号、预算缩水、号码整理、中奖核对、统一号码篮与 CSV 导出。
 - 后台：数据健康、任务队列、爬虫补采、玄学权重。
-- 历史商业化代码已休眠：生产前端不展示支付、会员、次数包或额度行为，也不调用额度接口。
-- 隐私边界：`/privacy.html` 说明第三方 AI 数据最小化、浏览器本地历史和保存方案处理。
+- 按次起盘付费（`LOTTERY_LUCK_PAYMENT_ENABLED`，默认关闭）：开启后每次 `POST /api/predict` 起盘前需先通过支付宝「AI 网页应用收款」支付一次（默认 ¥1，无免费次数），一笔已付未用订单即一次起盘资格，起盘失败自动退回。
+- 历史商业化代码（`quota.py` 的额度、会员、次数包、模拟解锁）仍休眠：前端不展示也不调用额度接口；按次付费是独立的新模块，不复用它。
+- 隐私边界：`/privacy.html` 说明第三方 AI 数据最小化、按次支付记录、浏览器本地历史和保存方案处理。
 
 ## 产品边界
 
-- 顶级业务入口只有两个：`研究中心`（回答“历史发生了什么、某套规则过去表现如何”）和 `选号工具`（回答“现在怎样生成、筛减、保存和导出号码”）。预测首页、隐私边界与 AI 设置保持独立。
+- 顶级业务入口只有两个：`研究中心`（回答“历史发生了什么、某套规则过去表现如何”）和 `选号工具`（回答“现在怎样生成、筛减、保存和导出号码”）。预测首页与隐私边界保持独立。
 - 研究中心稳定地址使用二级视图参数：
   - 数据观察：`/analysis.html?game=ssq&view=data`
   - 策略验证：`/analysis.html?game=ssq&view=strategy`
@@ -46,7 +47,8 @@
 - 后端：FastAPI、Pydantic、SQLite / Turso libSQL。
 - 前端：原生 HTML / CSS / JavaScript。
 - 数据：本地 SQLite + 福彩 / 体彩历史开奖爬虫。
-- AI：DeepSeek 特征提取与文案辅助，可关闭或缺省为中性特征。
+- AI：DeepSeek 特征提取与文案辅助，由服务端用 `DEEPSEEK_API_KEY` 调用；可关闭或缺省为中性特征。
+- 支付：支付宝「AI 网页应用收款」（`alipay.trade.page.pay` + 公钥方式 RSA2），协议层在 `lottery_luck/alipay.py`。
 - 测试：pytest、Playwright、node `--check`。
 
 ## 快速开始
@@ -100,6 +102,7 @@ python -m uvicorn lottery_luck.api:app --host 127.0.0.1 --port 8017
 复制 `.env.example` 后按需设置：
 
 ```bash
+DEEPSEEK_API_KEY=
 DEEPSEEK_MODEL=deepseek-v4-flash
 LOTTERY_LUCK_AI_ENABLED=true
 LOTTERY_LUCK_ADMIN_TOKEN=
@@ -116,7 +119,23 @@ LOTTERY_LUCK_SETTINGS_PATH=/absolute/path/settings.json
 SPORTS_LOTTERY_API_BASE_URL=https://webapi.sporttery.cn
 ```
 
-DeepSeek API Key 由用户在首页“AI 设置”中填写，连接验证通过后只保存在当前浏览器的 Local Storage，并在验证和预测请求中临时发送给 API。API 不保存用户密钥。`LOTTERY_LUCK_AI_ENABLED=false` 可作为服务端总开关强制关闭第三方 AI；用户未配置密钥时自动降级为中性特征。
+DeepSeek API Key 只配置在 API 服务端环境变量 `DEEPSEEK_API_KEY`，前端不再有“AI 设置”，也不接受浏览器传来的 `X-DeepSeek-Api-Key` 请求头（`/api/ai/validate` 已删除）。服务端未配置密钥时自动降级为中性特征；密钥失效时起盘返回 `AI_SERVICE_UNAVAILABLE`（“AI 服务暂时不可用”），上游错误细节只写服务端日志，已扣的起盘资格会退回。`LOTTERY_LUCK_AI_ENABLED=false` 可作为服务端总开关强制关闭第三方 AI。首页加载时会清除旧版本保存在浏览器里的 `lotteryLuck.deepseekApiKey.v1`。
+
+按次付费相关（只在 API 项目配置；`LOTTERY_LUCK_PAYMENT_ENABLED` 默认 `false`，本地开发与测试不受影响）：
+
+```bash
+LOTTERY_LUCK_PAYMENT_ENABLED=false
+LOTTERY_LUCK_PREDICT_PRICE_CENTS=100            # 单价，整数分，1–100000
+LOTTERY_LUCK_PAYMENT_NOTIFY_BASE_URL=https://api.aipojing.cn   # 异步通知 = 该地址 + /api/payments/alipay/notify，必须 https
+LOTTERY_LUCK_PAYMENT_RETURN_URL=https://cp.aipojing.cn/        # 付款后浏览器回跳的首页，服务端追加 ?payment_order=<订单号>
+ALIPAY_APP_ID=
+ALIPAY_PRIVATE_KEY=        # 应用私钥，PEM 或无头尾 Base64（PKCS#8/PKCS#1），可用字面 \n 表示换行
+ALIPAY_PUBLIC_KEY=         # 支付宝公钥（不是应用公钥），PEM 或无头尾 Base64
+ALIPAY_GATEWAY_URL=        # 可选，默认 https://openapi.alipay.com/gateway.do，必须 https
+ALIPAY_SELLER_ID=          # 可选，16 位卖家 ID；配置后异步通知的 seller_id 必须一致
+```
+
+收费开启时启动会校验上述配置，有缺失只记服务端日志（只点出变量名，不输出取值），支付接口返回 503 `PAYMENT_UNAVAILABLE`，起盘因无法付费而返回 402 或 503，其余功能不受影响。接口：`GET /api/payments/status`、`POST /api/payments/orders`、`GET /api/payments/orders/{order_no}`（仅下单浏览器可查，待付时服务端主动 `alipay.trade.query` 查单）、`POST /api/payments/alipay/notify`（验签 + app_id/金额/订单号校验，幂等，应答纯文本 `success`）。回跳地址上的参数不代表已付款；`ACQ.TRADE_NOT_EXIST` 不入账。上线清单见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
 
 `LOTTERY_LUCK_ADMIN_TOKEN` 是生产必填项，用于 `X-Lottery-Admin-Token` 后台鉴权。未配置或请求未带匹配 token 时，`/api/admin/*` 全部返回 401，后台页面只保留锁定壳，不会预填 token。生产 token 请用密码管理器或部署平台 secret 配置，不要写进 shell history、URL、日志或仓库文件。生成、验证和轮换步骤见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
 
@@ -128,8 +147,8 @@ DeepSeek API Key 由用户在首页“AI 设置”中填写，连接验证通过
 
 生产部署使用两个 Vercel 项目：
 
-- API 项目：[https://api.aipojing.cn/](https://api.aipojing.cn/)。Root Directory 设为仓库根目录，只在该项目配置 `TURSO_DATABASE_URL`、`TURSO_AUTH_TOKEN`、`DEEPSEEK_MODEL`、`LOTTERY_LUCK_AI_ENABLED=true`、`LOTTERY_LUCK_ADMIN_TOKEN`、`CRON_SECRET`、`ALLOWED_ORIGINS`、`LOTTERY_LUCK_QUOTA_ENABLED=false`。
-- Web 项目：[https://cp.aipojing.cn/](https://cp.aipojing.cn/)。Root Directory 设为 `frontend`，只配置 `API_BASE_URL=https://api.aipojing.cn`，不要配置 DeepSeek、Turso 或管理口令。
+- API 项目：[https://api.aipojing.cn/](https://api.aipojing.cn/)。Root Directory 设为仓库根目录，只在该项目配置 `TURSO_DATABASE_URL`、`TURSO_AUTH_TOKEN`、`DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`LOTTERY_LUCK_AI_ENABLED=true`、`LOTTERY_LUCK_ADMIN_TOKEN`、`CRON_SECRET`、`ALLOWED_ORIGINS`、`LOTTERY_LUCK_QUOTA_ENABLED=false`，以及开启收费时的 `LOTTERY_LUCK_PAYMENT_*`、`LOTTERY_LUCK_PREDICT_PRICE_CENTS` 与 `ALIPAY_*`。
+- Web 项目：[https://cp.aipojing.cn/](https://cp.aipojing.cn/)。Root Directory 设为 `frontend`，只配置 `API_BASE_URL=https://api.aipojing.cn`，不要配置 DeepSeek、支付宝、Turso 或管理口令。
 
 Turso 导入和核对顺序：
 
@@ -174,6 +193,7 @@ python -m uvicorn lottery_luck.api:app --host 127.0.0.1 --port 8017
 PYTHONPATH=. .venv/bin/pytest -q
 for file in \
   web/app.js \
+  web/payment.js \
   web/product-client.js \
   web/workbench-3d.js \
   web/three-d-toolbox.js \

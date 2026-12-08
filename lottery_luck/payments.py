@@ -1,0 +1,299 @@
+"""起盘按次收费：配置、下单、结算与起盘资格的扣除/退回。
+
+入账规则（与 aipojing billing 一致）：
+* 回跳地址上的参数不能证明已付款；只认服务端验签后的异步通知，或服务端主动查单。
+* 查单返回 `ACQ.TRADE_NOT_EXIST`（买家还没付）不入账。
+* 入账前核对：订单号、金额（整数分完全相等）、app_id（及配置了的 seller_id）、人民币、
+  交易状态为 TRADE_SUCCESS / TRADE_FINISHED、带支付宝交易号。
+* 入账是 pending → paid 的条件 UPDATE，重复通知或通知与查单并发都只会入账一次。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from typing import Any, Mapping
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from . import alipay
+from .alipay import AlipayConfig, GatewayTransport, TradeRecord
+from .config import env_flag
+from .payment_store import STATUS_PENDING
+
+LOGGER = logging.getLogger(__name__)
+
+ENV_ENABLED = "LOTTERY_LUCK_PAYMENT_ENABLED"
+ENV_NOTIFY_BASE_URL = "LOTTERY_LUCK_PAYMENT_NOTIFY_BASE_URL"
+ENV_RETURN_URL = "LOTTERY_LUCK_PAYMENT_RETURN_URL"
+ENV_PRICE_CENTS = "LOTTERY_LUCK_PREDICT_PRICE_CENTS"
+DEFAULT_PRICE_CENTS = 100
+MAX_PRICE_CENTS = 100_000
+NOTIFY_PATH = "/api/payments/alipay/notify"
+RETURN_ORDER_PARAM = "payment_order"
+ORDER_NO_PREFIX = "LL"
+ORDER_SUBJECT = "数运合参 · 单次起盘"
+ORDER_TTL = timedelta(minutes=30)
+QUERY_MIN_INTERVAL = timedelta(seconds=3)
+CLIENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{8,96}$")
+_PRICE_PATTERN = re.compile(r"^\d{1,9}$")
+_ENV_NAMES = (
+    ENV_NOTIFY_BASE_URL,
+    ENV_RETURN_URL,
+    ENV_PRICE_CENTS,
+    alipay.ENV_APP_ID,
+    alipay.ENV_PRIVATE_KEY,
+    alipay.ENV_PUBLIC_KEY,
+    alipay.ENV_GATEWAY_URL,
+    alipay.ENV_SELLER_ID,
+)
+
+
+class PaymentConfigError(Exception):
+    """收费已开启但配置不完整；消息只点名环境变量。"""
+
+
+class PaymentRequired(Exception):
+    def __init__(self, price_cents: int) -> None:
+        super().__init__("payment required")
+        self.price_cents = price_cents
+
+
+@dataclass(frozen=True)
+class PaymentSettings:
+    price_cents: int
+    notify_url: str
+    return_url: str
+    alipay: AlipayConfig
+
+
+# ---------------------------------------------------------------- 配置
+
+
+def payment_enabled() -> bool:
+    return env_flag(ENV_ENABLED, False)
+
+
+def predict_price_cents(environ: Mapping[str, str] | None = None) -> int:
+    raw = ((environ if environ is not None else os.environ).get(ENV_PRICE_CENTS) or "").strip()
+    if not raw:
+        return DEFAULT_PRICE_CENTS
+    if not _PRICE_PATTERN.fullmatch(raw) or not 0 < int(raw) <= MAX_PRICE_CENTS:
+        raise PaymentConfigError(f"{ENV_PRICE_CENTS} must be an integer between 1 and {MAX_PRICE_CENTS}")
+    return int(raw)
+
+
+def load_payment_settings() -> PaymentSettings:
+    """读取当前进程环境；同一组取值只解析一次密钥。"""
+    return _cached_settings(tuple((os.environ.get(name) or "") for name in _ENV_NAMES))
+
+
+@lru_cache(maxsize=4)
+def _cached_settings(values: tuple[str, ...]) -> PaymentSettings:
+    environ = dict(zip(_ENV_NAMES, values))
+    try:
+        alipay_config = alipay.load_alipay_config(environ)
+    except alipay.AlipayConfigError as exc:
+        raise PaymentConfigError(str(exc)) from exc
+    notify_base = _required_url(environ, ENV_NOTIFY_BASE_URL, https_only=True)
+    return_url = _required_url(environ, ENV_RETURN_URL, https_only=False)
+    return PaymentSettings(
+        price_cents=predict_price_cents(environ),
+        notify_url=notify_base.rstrip("/") + NOTIFY_PATH,
+        return_url=return_url,
+        alipay=alipay_config,
+    )
+
+
+def _required_url(environ: Mapping[str, str], name: str, *, https_only: bool) -> str:
+    value = (environ.get(name) or "").strip()
+    allowed = ("https://",) if https_only else ("https://", "http://")
+    if not value.startswith(allowed):
+        scheme = "https://" if https_only else "http(s)://"
+        raise PaymentConfigError(f"{name} must be set to an {scheme} address")
+    return value
+
+
+# ---------------------------------------------------------------- 工具
+
+
+def valid_client_id(raw: str | None) -> str | None:
+    value = str(raw or "").strip()
+    return value if CLIENT_ID_PATTERN.fullmatch(value) else None
+
+
+def new_order_no(now: datetime) -> str:
+    """LL + UTC 秒级时间 + 12 位随机十六进制，共 28 位，满足支付宝 out_trade_no 约束。"""
+    return f"{ORDER_NO_PREFIX}{now.astimezone(timezone.utc):%Y%m%d%H%M%S}{secrets.token_hex(6)}"
+
+
+def return_url_for(base: str, order_no: str) -> str:
+    parts = urlsplit(base)
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key != RETURN_ORDER_PARAM
+    ]
+    return urlunsplit(parts._replace(query=urlencode([*query, (RETURN_ORDER_PARAM, order_no)])))
+
+
+def public_order(order: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "order_no": order["order_no"],
+        "status": order["status"],
+        "amount_cents": int(order["amount_cents"]),
+        "amount_yuan": alipay.yuan_from_cents(int(order["amount_cents"])),
+    }
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------- 下单与结算
+
+
+def create_order(
+    repo: Any,
+    settings: PaymentSettings,
+    client_id: str,
+    now: datetime,
+) -> tuple[dict[str, Any], str]:
+    order_no = new_order_no(now)
+    order = repo.create_payment_order(
+        order_no=order_no, client_id=client_id, amount_cents=settings.price_cents, now=now
+    )
+    pay_url = alipay.build_page_pay_url(
+        settings.alipay,
+        order_no=order_no,
+        amount_cents=settings.price_cents,
+        subject=ORDER_SUBJECT,
+        notify_url=settings.notify_url,
+        return_url=return_url_for(settings.return_url, order_no),
+        now=now,
+        expires_at=now + ORDER_TTL,
+    )
+    return order, pay_url
+
+
+def _query_due(order: Mapping[str, Any], now: datetime) -> bool:
+    checked = order.get("checked_at")
+    if not checked:
+        return True
+    try:
+        return now - datetime.fromisoformat(str(checked)) >= QUERY_MIN_INTERVAL
+    except ValueError:
+        return True
+
+
+def refresh_pending_order(
+    repo: Any,
+    settings: PaymentSettings,
+    transport: GatewayTransport,
+    order: Mapping[str, Any],
+    now: datetime,
+) -> dict[str, Any]:
+    """待付订单在用户轮询时主动查单；查不到、查单失败、不匹配都保持待付。"""
+    if order["status"] != STATUS_PENDING or not _query_due(order, now):
+        return dict(order)
+    repo.record_payment_order_check(order["order_no"], now=now)
+    try:
+        record = alipay.query_trade(settings.alipay, transport, order["order_no"], now=now)
+    except alipay.AlipayTradeNotFound:
+        return repo.get_payment_order(order["order_no"]) or dict(order)
+    except alipay.AlipayGatewayError as exc:
+        LOGGER.warning(
+            "alipay trade query failed order_no=%s sub_code=%s reason=%s",
+            order["order_no"], exc.sub_code, exc,
+        )
+        return repo.get_payment_order(order["order_no"]) or dict(order)
+    if record.is_paid:
+        settle_trade(repo, order, record, now)
+    return repo.get_payment_order(order["order_no"]) or dict(order)
+
+
+def _trade_matches_order(order: Mapping[str, Any], record: TradeRecord) -> bool:
+    return (
+        record.is_paid
+        and record.out_trade_no == order["order_no"]
+        and record.total_amount_cents == int(order["amount_cents"])
+    )
+
+
+def settle_trade(
+    repo: Any,
+    order: Mapping[str, Any],
+    record: TradeRecord,
+    now: datetime,
+) -> bool:
+    """把一笔已验签的支付记到订单上。返回 True 表示该支付已被接受（含此前已入账）。"""
+    if not _trade_matches_order(order, record):
+        LOGGER.error(
+            "alipay payment does not match order order_no=%s order_cents=%s reported_cents=%s status=%s",
+            order["order_no"], order["amount_cents"], record.total_amount_cents, record.trade_status,
+        )
+        return False
+    if repo.mark_payment_order_paid(order["order_no"], trade_no=record.trade_no, now=now):
+        LOGGER.info("payment order settled order_no=%s", order["order_no"])
+        return True
+    current = repo.get_payment_order(order["order_no"]) or {}
+    if current.get("alipay_trade_no") != record.trade_no:
+        LOGGER.error(
+            "a second alipay payment arrived for a settled order order_no=%s; needs a person",
+            order["order_no"],
+        )
+    return True
+
+
+def handle_notification(
+    repo: Any,
+    settings: PaymentSettings,
+    params: Mapping[str, str],
+    now: datetime,
+) -> bool:
+    """异步通知。返回 True 时应答 success，否则应答 fail 让支付宝重试。"""
+    try:
+        record = alipay.verify_notification(settings.alipay, params)
+    except alipay.AlipayVerificationError as exc:
+        LOGGER.warning("alipay notification rejected: %s", exc)
+        return False
+    order = repo.get_payment_order(record.out_trade_no)
+    if order is None:
+        LOGGER.error("alipay notification for unknown order order_no=%s", record.out_trade_no)
+        return False
+    if not record.is_paid:
+        # WAIT_BUYER_PAY、TRADE_CLOSED 等：确认收到，不做任何变更。
+        return True
+    return settle_trade(repo, order, record, now)
+
+
+# ---------------------------------------------------------------- 起盘资格
+
+
+def claim_predict_credit(repo: Any, raw_client_id: str | None) -> str | None:
+    """开启收费时原子地消耗一次资格并返回订单号；未开启收费返回 None。"""
+    if not payment_enabled():
+        return None
+    price = predict_price_cents()
+    client_id = valid_client_id(raw_client_id)
+    if client_id is None:
+        raise PaymentRequired(price)
+    order_no = repo.claim_prediction_credit(client_id)
+    if order_no is None:
+        raise PaymentRequired(price)
+    return order_no
+
+
+def release_predict_credit(repo: Any, order_no: str | None) -> None:
+    """起盘失败时退回资格。退回失败只记日志，不掩盖原本的错误。"""
+    if not order_no:
+        return
+    try:
+        if not repo.release_prediction_credit(order_no):
+            LOGGER.error("prediction credit was not in use when releasing order_no=%s", order_no)
+    except Exception:
+        LOGGER.exception("prediction credit release failed order_no=%s", order_no)

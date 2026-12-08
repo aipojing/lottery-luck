@@ -44,6 +44,8 @@ from . import auto_update, scheduler
 from .crawler import crawl_cwl_games
 from .config import PROJECT_ROOT, env_flag, quota_enabled
 from .data_health import build_data_health_report, build_public_freshness
+from . import payments
+from .payment_routes import claim_paid_prediction, router as payment_router
 from .database import remote_database_enabled
 from .draw_routes import prize_check_router, router as draw_router
 from .http_cache import public_cache
@@ -70,8 +72,7 @@ from .write_limits import WriteRateLimitExceeded, enforce_request_write_limits
 AUTO_UPDATE_SHUTDOWN_TIMEOUT_SECONDS = 2.0
 PRODUCT_EVENT_MAX_CONTENT_LENGTH = 8192
 PREDICTION_DATA_UNAVAILABLE = "prediction data unavailable"
-USER_DEEPSEEK_API_KEY_HEADER = "X-DeepSeek-Api-Key"
-USER_DEEPSEEK_API_KEY_MAX_LENGTH = 512
+SERVER_DEEPSEEK_API_KEY_ENV = "DEEPSEEK_API_KEY"
 PRODUCTION_CRON_CWL_GAMES = ["ssq", "3d", "kl8"]
 PRODUCTION_CRON_SPORTS_GAMES = ["dlt", "pl3"]
 LOGGER = logging.getLogger(__name__)
@@ -83,6 +84,9 @@ async def lifespan(app: FastAPI):
         repo = LotteryRepository()
         repo.initialize_product_events_schema()
         repo.initialize_plan_schema()
+        if payments.payment_enabled():
+            repo.initialize_payment_schema()
+            _log_payment_configuration_problem()
         if remote_database_enabled():
             repo.initialize_write_limits_schema()
             repo.prune_product_events()
@@ -108,6 +112,14 @@ async def lifespan(app: FastAPI):
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
+
+
+def _log_payment_configuration_problem() -> None:
+    """收费开启时启动即校验配置；有问题只记日志（不点出取值），其余功能照常提供。"""
+    try:
+        payments.load_payment_settings()
+    except payments.PaymentConfigError as exc:
+        LOGGER.error("payment is enabled but misconfigured: %s", exc)
 
 
 app = FastAPI(title="数运合参", lifespan=lifespan)
@@ -367,29 +379,27 @@ def health(
     }
 
 
-def get_ai_provider(
-    x_deepseek_api_key: Annotated[
-        str | None,
-        Header(alias=USER_DEEPSEEK_API_KEY_HEADER),
-    ] = None,
-) -> NullAiProvider | DeepSeekFlashProvider:
+def get_ai_provider() -> NullAiProvider | DeepSeekFlashProvider:
+    """AI 只用服务端环境变量里的密钥；浏览器不再提供、也不会被转发任何密钥。"""
     if not env_flag("LOTTERY_LUCK_AI_ENABLED", True):
-        return NullAiProvider("DeepSeek 已被配置开关关闭，使用中性特征。")
-    api_key = (x_deepseek_api_key or "").strip()
-    if len(api_key) > USER_DEEPSEEK_API_KEY_MAX_LENGTH:
-        raise HTTPException(status_code=400, detail="invalid DeepSeek API key")
+        return NullAiProvider("AI 已被配置开关关闭，使用中性特征。")
+    api_key = os.getenv(SERVER_DEEPSEEK_API_KEY_ENV, "").strip()
     if api_key:
         return DeepSeekFlashProvider(api_key=api_key, strict_errors=True)
-    return NullAiProvider("请在 AI 设置中配置 DeepSeek API Key，当前使用中性特征。")
+    LOGGER.warning("%s is not set; predictions use neutral features", SERVER_DEEPSEEK_API_KEY_ENV)
+    return NullAiProvider("AI 服务暂未开启，当前使用中性特征。")
 
 
 def _ai_http_exception(exc: Exception) -> HTTPException:
+    # 上游细节只进服务端日志；用户只看到稳定、可操作的文案。
+    LOGGER.error("AI provider failed: %s", type(exc).__name__)
     if isinstance(exc, AiAuthenticationError):
+        LOGGER.error("server %s was rejected by DeepSeek; rotate it", SERVER_DEEPSEEK_API_KEY_ENV)
         return HTTPException(
-            status_code=401,
+            status_code=503,
             detail={
-                "code": "AI_KEY_INVALID",
-                "message": "DeepSeek API Key 无效或已失效，请重新配置。",
+                "code": "AI_SERVICE_UNAVAILABLE",
+                "message": "AI 服务暂时不可用，请稍后重试。",
             },
         )
     if isinstance(exc, AiProviderResponseError):
@@ -397,14 +407,14 @@ def _ai_http_exception(exc: Exception) -> HTTPException:
             status_code=502,
             detail={
                 "code": "AI_RESPONSE_INVALID",
-                "message": "DeepSeek 返回内容暂时无法使用，请稍后重试。",
+                "message": "AI 返回内容暂时无法使用，请稍后重试。",
             },
         )
     return HTTPException(
         status_code=502,
         detail={
             "code": "AI_SERVICE_UNAVAILABLE",
-            "message": "DeepSeek 服务暂时不可用，请稍后重试。",
+            "message": "AI 服务暂时不可用，请稍后重试。",
         },
     )
 
@@ -761,34 +771,6 @@ def cron_crawl(
     return {"ok": True, "results": [cwl_result["task"], sports_result["task"]]}
 
 
-@app.post("/api/ai/validate")
-def validate_ai_key(
-    ai_provider: Annotated[
-        NullAiProvider | DeepSeekFlashProvider,
-        Depends(get_ai_provider),
-    ],
-) -> dict[str, bool]:
-    if isinstance(ai_provider, NullAiProvider):
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "code": "AI_KEY_REQUIRED",
-                "message": "请输入 DeepSeek API Key。",
-            },
-        )
-    try:
-        feature = ai_provider.extract({"purpose": "credential_validation"})
-        if not getattr(feature, "enabled", False):
-            raise AiProviderResponseError("DeepSeek returned an invalid response")
-        return {"valid": True}
-    except (AiAuthenticationError, AiProviderResponseError, AiServiceUnavailableError) as exc:
-        raise _ai_http_exception(exc) from exc
-    finally:
-        close = getattr(ai_provider, "close", None)
-        if callable(close):
-            close()
-
-
 @app.post("/api/predict")
 def predict(
     request: PredictRequest,
@@ -806,37 +788,43 @@ def predict(
     use_quota = quota_enabled()
     quota_result = None
     quota_refunded = False
+    paid_order_no: str | None = None
 
     def refund_consumed_quota() -> None:
         nonlocal quota_refunded
-        if quota_refunded or not quota_result or not quota_result.get("allowed"):
+        if quota_refunded:
             return
         quota_refunded = True
+        payments.release_predict_credit(repo, paid_order_no)
+        if not quota_result or not quota_result.get("allowed"):
+            return
         try:
             repo.refund_prediction_quota(client_id, quota_result)
         except Exception:
             LOGGER.exception("prediction quota refund failed")
 
-    if use_quota and request.consume_quota and client_id:
-        quota_result = repo.consume_prediction_quota(
-            client_id,
-            request.game_key,
-            request.fortune_mode,
-        )
-        if not quota_result.get("allowed"):
-            return _unlock_payload(quota_result["quota"])
-
-    personal = PersonalInput(
-        name=request.name,
-        birth_date=request.birth_date.isoformat(),
-        calendar_type=request.calendar_type,
-        birth_hour=request.birth_hour,
-        birth_place=request.birth_place,
-        current_city=request.current_city,
-    )
-    engine = PredictionEngine(repo, ai_provider)
-
     try:
+        # 开启收费时先原子地消耗一笔已付未用订单；之后任何失败都会在下方退回。
+        paid_order_no = claim_paid_prediction(repo, x_lottery_client_id)
+        if use_quota and request.consume_quota and client_id:
+            quota_result = repo.consume_prediction_quota(
+                client_id,
+                request.game_key,
+                request.fortune_mode,
+            )
+            if not quota_result.get("allowed"):
+                refund_consumed_quota()
+                return _unlock_payload(quota_result["quota"])
+
+        personal = PersonalInput(
+            name=request.name,
+            birth_date=request.birth_date.isoformat(),
+            calendar_type=request.calendar_type,
+            birth_hour=request.birth_hour,
+            birth_place=request.birth_place,
+            current_city=request.current_city,
+        )
+        engine = PredictionEngine(repo, ai_provider)
         payload = engine.predict(request.game_key, personal, fortune_mode=request.fortune_mode)
         if request.game_key == "3d":
             payload = _augment_3d_prediction_payload(payload, repo)
@@ -1021,5 +1009,6 @@ app.include_router(prize_check_router)
 app.include_router(workbench_router)
 app.include_router(tool_router)
 app.include_router(surface_router)
+app.include_router(payment_router)
 if env_flag("LOTTERY_LUCK_SERVE_STATIC", True):
     app.mount("/", StaticFiles(directory=PROJECT_ROOT / "web", html=True), name="web")

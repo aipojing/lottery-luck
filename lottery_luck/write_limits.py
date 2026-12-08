@@ -13,6 +13,10 @@ EVENT_WINDOW_SECONDS = 3600
 PLAN_CLIENT_LIMIT = 20
 PLAN_NETWORK_LIMIT = 80
 PLAN_WINDOW_SECONDS = 86400
+# 支付下单：每个浏览器每小时最多 20 单，同一网络每小时最多 60 单。
+PAYMENT_CLIENT_LIMIT = 20
+PAYMENT_NETWORK_LIMIT = 60
+PAYMENT_WINDOW_SECONDS = 3600
 
 CREATE_WRITE_LIMITS_SQL = """
 CREATE TABLE IF NOT EXISTS api_write_limits (
@@ -127,6 +131,10 @@ def enforce_request_write_limits(
         client_limit = PLAN_CLIENT_LIMIT
         network_limit = PLAN_NETWORK_LIMIT
         window_seconds = PLAN_WINDOW_SECONDS
+    elif category == "payments":
+        client_limit = PAYMENT_CLIENT_LIMIT
+        network_limit = PAYMENT_NETWORK_LIMIT
+        window_seconds = PAYMENT_WINDOW_SECONDS
     else:
         raise ValueError("unsupported write limit category")
 

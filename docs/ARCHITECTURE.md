@@ -12,6 +12,7 @@ flowchart LR
   API --> Predictor["PredictionEngine"]
   API --> Analysis["analysis.py / strategy.py"]
   API -. 历史兼容 .-> Quota["quota.py 休眠"]
+  API --> Pay["payment_routes / payments / alipay.py 按次付费"]
   API --> Crawlers["crawler.py / sports_crawler.py"]
   Predictor --> AI["DeepSeek / NullAiProvider"]
 ```
@@ -43,6 +44,7 @@ flowchart LR
 - `POST /api/strategy/{game_key}/backtest`
 - `POST /api/number-pool/{game_key}/analyze`
 - `GET /api/calendar`
+- `GET /api/payments/status`、`POST /api/payments/orders`、`GET /api/payments/orders/{order_no}`、`POST /api/payments/alipay/notify`（`LOTTERY_LUCK_PAYMENT_ENABLED` 关闭时除状态外均 404）
 - `GET /api/quota/status`
 - `POST /api/quota/mock-unlock`
 - `GET /api/cloud/fortune-records`
@@ -81,9 +83,13 @@ flowchart LR
 - 号码池点评
 - 开奖日历 payload
 
+### `alipay.py` / `payment_store.py` / `payments.py` / `payment_routes.py`
+
+按次起盘付费，`LOTTERY_LUCK_PAYMENT_ENABLED` 默认关闭。`alipay.py` 是支付宝「AI 网页应用收款」协议层（`alipay.trade.page.pay` 签名跳转链接、`alipay.trade.query` 查单并对响应原始子串验签、异步通知验签），照搬 aipojing 的 Rust 实现；`payment_store.py` 管理 `payment_orders` 表（`pending → paid → used`，用带旧状态条件的 UPDATE 判断是否抢到，保证幂等入账与不重复使用）；`payments.py` 负责配置、入账核对与起盘资格扣除/退回；`payment_routes.py` 是 HTTP 接口。与 `quota.py` 互不依赖。
+
 ### `quota.py`
 
-历史商业化 V1 模块暂时保留，生产默认休眠。当前前端不展示支付、会员、次数包、额度状态或模拟购买入口，也不调用额度接口；生产 API 应配置 `LOTTERY_LUCK_QUOTA_ENABLED=false`。
+历史商业化 V1 模块暂时保留，生产默认休眠。当前前端不展示会员、次数包、额度状态或模拟购买入口，也不调用额度接口；生产 API 应配置 `LOTTERY_LUCK_QUOTA_ENABLED=false`。
 
 该模块曾负责：
 
@@ -134,17 +140,19 @@ cwl_history/cwl_history.sqlite   # 仓库内只读种子
 
 Vercel 使用两个项目：
 
-- API 项目：Root Directory 为仓库根目录，运行 FastAPI/Python Functions，持有 `TURSO_DATABASE_URL`、`TURSO_AUTH_TOKEN`、`DEEPSEEK_MODEL`、`LOTTERY_LUCK_AI_ENABLED=true`、`LOTTERY_LUCK_ADMIN_TOKEN`、`CRON_SECRET`、`ALLOWED_ORIGINS` 和 `LOTTERY_LUCK_QUOTA_ENABLED=false`。
+- API 项目：Root Directory 为仓库根目录，运行 FastAPI/Python Functions，持有 `TURSO_DATABASE_URL`、`TURSO_AUTH_TOKEN`、`DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、支付宝 `ALIPAY_*`、`LOTTERY_LUCK_AI_ENABLED=true`、`LOTTERY_LUCK_ADMIN_TOKEN`、`CRON_SECRET`、`ALLOWED_ORIGINS` 和 `LOTTERY_LUCK_QUOTA_ENABLED=false`。
 - Web 项目：Root Directory 为 `frontend`，只持有 `API_BASE_URL=https://<api-project>.vercel.app`，通过 API 项目读取预测、分析、抓取和后台数据。
 
-DeepSeek 调用只发生在 API 项目。用户 Key 通过 `/api/ai/validate` 验证后由首页写入当前浏览器的 Local Storage，并在验证与 `/api/predict` 请求头中传给 API；API 不持久化或记录该值。Turso token、管理员 token 和 cron secret 仍只能存在于 API 项目。
+DeepSeek 调用只发生在 API 项目，密钥只来自服务端环境变量 `DEEPSEEK_API_KEY`；浏览器不填写、不保存、不发送任何 AI 密钥。支付宝签名与验签同样只在 API 项目进行。Turso token、管理员 token 和 cron secret 仍只能存在于 API 项目。
 
 ## 前端状态
 
 首页使用 `localStorage` 保存：
 
 - `lotteryLuck.clientId.v1`：本地 client id，用于 V1 额度和云端记录。
-- `lotteryLuck.deepseekApiKey.v1`：用户自行配置的 DeepSeek API Key，仅用于连接验证和预测请求。
+- `lotteryLuck.deepseekApiKey.v1`：旧版本保存的用户 DeepSeek Key；新版本首页加载时主动删除。
+
+首页使用 `sessionStorage` 保存 `lotteryLuck.pendingPayment.v1`：跳转支付宝前的订单号与表单内容，回跳确认支付后恢复表单并清除（2 小时过期）。
 - `lotteryLuck.fortuneHistory.v1`：本机历史财运号。
 
 免费用户只依赖本地记录；付费态会调用云端记录 API。

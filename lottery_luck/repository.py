@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -12,6 +13,7 @@ from .draw_queries import (
     prize_grade_rows,
     recent_draws_with_grades,
 )
+from . import payment_store
 from . import plans as plan_store
 from .prize_check import check_entries as check_entries_against_draw
 from .data_health import (
@@ -323,6 +325,61 @@ class LotteryRepository:
     def prune_write_limits(self) -> int:
         with self._connect() as connection:
             return prune_write_limits(connection)
+
+    def initialize_payment_schema(self) -> None:
+        with self._connect() as connection:
+            payment_store.ensure_payment_orders_table(connection)
+
+    def create_payment_order(
+        self,
+        *,
+        order_no: str,
+        client_id: str,
+        amount_cents: int,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        with self._connect() as connection:
+            return payment_store.insert_order(
+                connection,
+                order_no=order_no,
+                client_id=client_id,
+                amount_cents=amount_cents,
+                now=now,
+            )
+
+    def get_payment_order(self, order_no: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            return payment_store.find_order(connection, order_no)
+
+    def mark_payment_order_paid(
+        self,
+        order_no: str,
+        *,
+        trade_no: str,
+        now: datetime | None = None,
+    ) -> bool:
+        with self._connect() as connection:
+            return payment_store.mark_paid(connection, order_no, trade_no=trade_no, now=now)
+
+    def record_payment_order_check(self, order_no: str, now: datetime | None = None) -> None:
+        with self._connect() as connection:
+            payment_store.record_checked(connection, order_no, now=now)
+
+    def available_prediction_credits(self, client_id: str) -> int:
+        with self._connect() as connection:
+            return payment_store.count_available(connection, client_id)
+
+    def claim_prediction_credit(
+        self,
+        client_id: str,
+        now: datetime | None = None,
+    ) -> str | None:
+        with self._connect() as connection:
+            return payment_store.claim_paid_order(connection, client_id, now=now)
+
+    def release_prediction_credit(self, order_no: str, now: datetime | None = None) -> bool:
+        with self._connect() as connection:
+            return payment_store.release_used_order(connection, order_no, now=now)
 
     def create_plan(self, client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self._connect() as connection:

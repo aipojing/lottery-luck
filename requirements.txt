@@ -4,3 +4,4 @@ pydantic==2.13.4
 httpx==0.28.1
 lunardate==0.2.2
 libsql==0.1.11
+cryptography==51.0.1

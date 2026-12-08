@@ -1,0 +1,184 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import vm from "node:vm";
+import { describe, expect, it } from "vitest";
+
+const webPath = (name: string) => path.join(process.cwd(), "..", "web", name);
+
+function memoryStorage() {
+  const values = new Map<string, string>();
+  return {
+    values,
+    getItem(key: string) {
+      return values.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      values.set(key, value);
+    },
+    removeItem(key: string) {
+      values.delete(key);
+    },
+  };
+}
+
+async function loadPaymentModule() {
+  const source = await readFile(webPath("payment.js"), "utf8");
+  const session = memoryStorage();
+  const local = memoryStorage();
+  const context = vm.createContext({
+    sessionStorage: session,
+    localStorage: local,
+    URL,
+    URLSearchParams,
+    setTimeout,
+  });
+  vm.runInContext(source, context);
+  return { api: context.LotteryPayment, session, local };
+}
+
+describe("pay-per-prediction helpers", () => {
+  it("reads only a well-formed order number from the return URL", async () => {
+    const { api } = await loadPaymentModule();
+
+    expect(api.orderNoFromSearch("?payment_order=LL20261208abcdef&out_trade_no=x")).toBe(
+      "LL20261208abcdef",
+    );
+    expect(api.orderNoFromSearch("?payment_order=bad%20no")).toBe("");
+    expect(api.orderNoFromSearch("?out_trade_no=LL20261208abcdef")).toBe("");
+    expect(api.orderNoFromSearch("")).toBe("");
+  });
+
+  it("drops every Alipay return parameter from the address bar", async () => {
+    const { api } = await loadPaymentModule();
+
+    expect(
+      api.urlWithoutReturnParams(
+        "https://cp.example.com/?payment_order=LL1234567&sign=abc&trade_no=1#result",
+      ),
+    ).toBe("/#result");
+  });
+
+  it("keeps the pending form in session storage and expires stale records", async () => {
+    const { api, session } = await loadPaymentModule();
+    const payload = { name: "张三", game_key: "ssq" };
+
+    api.savePending("LL20261208abcdef", payload, session, 1000);
+    expect(api.readPending(session, 2000)).toEqual({
+      orderNo: "LL20261208abcdef",
+      payload,
+      savedAt: 1000,
+    });
+    expect(api.readPending(session, 1000 + 3 * 60 * 60 * 1000)).toBeNull();
+    api.clearPending(session);
+    expect(api.readPending(session, 2000)).toBeNull();
+    expect(() => api.savePending("bad no", payload, session)).toThrow();
+  });
+
+  it("ignores corrupted pending records", async () => {
+    const { api, session } = await loadPaymentModule();
+
+    session.setItem(api.PENDING_STORAGE_KEY, "{not json");
+    expect(api.readPending(session)).toBeNull();
+    session.setItem(api.PENDING_STORAGE_KEY, JSON.stringify({ orderNo: "x", payload: {} }));
+    expect(api.readPending(session)).toBeNull();
+  });
+
+  it("derives whether payment is needed from the server status", async () => {
+    const { api } = await loadPaymentModule();
+
+    const unpaid = api.normalizeStatus({ enabled: true, price_yuan: "1.00", available_credits: 0 });
+    const credited = api.normalizeStatus({ enabled: true, price_yuan: "1.00", available_credits: 2 });
+    const free = api.normalizeStatus({ enabled: false, price_yuan: null, available_credits: 0 });
+
+    expect(api.needsPayment(unpaid)).toBe(true);
+    expect(api.needsPayment(credited)).toBe(false);
+    expect(api.needsPayment(free)).toBe(false);
+    expect(api.needsPayment(api.normalizeStatus(null))).toBe(false);
+  });
+
+  it("formats the server price without hardcoding it", async () => {
+    const { api } = await loadPaymentModule();
+
+    expect(api.priceLabel("1.00")).toBe("¥1");
+    expect(api.priceLabel("2.50")).toBe("¥2.50");
+    expect(api.priceLabel("")).toBe("");
+    expect(api.priceLabel("1")).toBe("");
+  });
+
+  it("polls until the order is paid", async () => {
+    const { api } = await loadPaymentModule();
+    const statuses = ["pending", "pending", "paid"];
+    let clock = 0;
+
+    const result = await api.pollOrder({
+      fetchOrder: async () => ({ order: { status: statuses.shift() } }),
+      intervalMs: 10,
+      timeoutMs: 1000,
+      sleep: async (ms: number) => {
+        clock += ms;
+      },
+      now: () => clock,
+    });
+
+    expect(result.status).toBe("paid");
+    expect(clock).toBe(20);
+  });
+
+  it("gives up as pending after the timeout and reports errors and missing orders", async () => {
+    const { api } = await loadPaymentModule();
+    let clock = 0;
+    const timing = {
+      intervalMs: 10,
+      timeoutMs: 35,
+      sleep: async (ms: number) => {
+        clock += ms;
+      },
+      now: () => clock,
+    };
+
+    const pending = await api.pollOrder({
+      ...timing,
+      fetchOrder: async () => ({ order: { status: "pending" } }),
+    });
+    expect(pending.status).toBe("pending");
+
+    clock = 0;
+    const failing = await api.pollOrder({
+      ...timing,
+      fetchOrder: async () => {
+        throw Object.assign(new Error("down"), { status: 503 });
+      },
+    });
+    expect(failing.status).toBe("error");
+
+    const missing = await api.pollOrder({
+      ...timing,
+      fetchOrder: async () => {
+        throw Object.assign(new Error("gone"), { status: 404 });
+      },
+    });
+    expect(missing.status).toBe("missing");
+  });
+
+  it("clears the legacy browser-stored DeepSeek key", async () => {
+    const { api, local } = await loadPaymentModule();
+
+    local.setItem("lotteryLuck.deepseekApiKey.v1", "sk-old");
+    expect(api.clearLegacyAiKey(local)).toBe(true);
+    expect(local.getItem("lotteryLuck.deepseekApiKey.v1")).toBeNull();
+  });
+});
+
+describe("payment wiring on the home page", () => {
+  it("loads the payment helper before the page script and reads the price from the server", async () => {
+    const html = await readFile(webPath("index.html"), "utf8");
+    const appSource = await readFile(webPath("app.js"), "utf8");
+
+    expect(html.indexOf("payment.js")).toBeGreaterThan(-1);
+    expect(html.indexOf("payment.js")).toBeLessThan(html.indexOf("app.js"));
+    expect(html).toContain('id="paymentDialog"');
+    expect(appSource).toContain('fetchJson("/api/payments/status"');
+    expect(appSource).toContain('fetchJson("/api/payments/orders"');
+    expect(appSource + html).not.toMatch(/¥\s*1(?![\d.])/);
+  });
+});

@@ -1,0 +1,144 @@
+(function exposeLotteryPayment(global) {
+  // 按次起盘付费的纯逻辑：不碰 DOM，便于单测。页面交互在 app.js。
+  const PENDING_STORAGE_KEY = "lotteryLuck.pendingPayment.v1";
+  const LEGACY_AI_KEY_STORAGE_KEY = "lotteryLuck.deepseekApiKey.v1";
+  const RETURN_ORDER_PARAM = "payment_order";
+  const ORDER_NO_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
+  const POLL_INTERVAL_MS = 2000;
+  const POLL_TIMEOUT_MS = 60000;
+  const PENDING_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+
+  function sessionStore(storage) {
+    return storage || global.sessionStorage;
+  }
+
+  function localStore(storage) {
+    return storage || global.localStorage;
+  }
+
+  function clearLegacyAiKey(storage) {
+    // 旧版本让用户在浏览器里保存 DeepSeek Key；现在由服务端调用，顺手清掉遗留密钥。
+    try {
+      localStore(storage).removeItem(LEGACY_AI_KEY_STORAGE_KEY);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function isOrderNo(value) {
+    return typeof value === "string" && ORDER_NO_PATTERN.test(value);
+  }
+
+  function orderNoFromSearch(search) {
+    try {
+      const value = new URLSearchParams(search || "").get(RETURN_ORDER_PARAM) || "";
+      return isOrderNo(value) ? value : "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function urlWithoutReturnParams(href) {
+    // 支付宝回跳会附带 out_trade_no、sign 等参数；这些都不能证明已付款，展示前一并去掉。
+    const url = new URL(href);
+    return `${url.pathname}${url.hash}`;
+  }
+
+  function savePending(orderNo, payload, storage, now = Date.now()) {
+    if (!isOrderNo(orderNo)) throw new Error("订单号无效");
+    const record = { orderNo, payload: { ...payload }, savedAt: now };
+    sessionStore(storage).setItem(PENDING_STORAGE_KEY, JSON.stringify(record));
+    return record;
+  }
+
+  function readPending(storage, now = Date.now()) {
+    try {
+      const record = JSON.parse(sessionStore(storage).getItem(PENDING_STORAGE_KEY) || "null");
+      if (!record || !isOrderNo(record.orderNo)) return null;
+      if (typeof record.payload !== "object" || record.payload === null) return null;
+      if (!(now - Number(record.savedAt) <= PENDING_MAX_AGE_MS)) return null;
+      return { orderNo: record.orderNo, payload: { ...record.payload }, savedAt: record.savedAt };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function clearPending(storage) {
+    try {
+      sessionStore(storage).removeItem(PENDING_STORAGE_KEY);
+    } catch (error) {
+      // 存储不可用时没有可清理的内容。
+    }
+  }
+
+  function normalizeStatus(payload) {
+    const enabled = payload?.enabled === true;
+    const priceYuan = typeof payload?.price_yuan === "string" ? payload.price_yuan : "";
+    const credits = Number(payload?.available_credits);
+    return Object.freeze({
+      enabled,
+      priceYuan,
+      availableCredits: Number.isInteger(credits) && credits > 0 ? credits : 0,
+    });
+  }
+
+  function needsPayment(status) {
+    return Boolean(status?.enabled) && !(status.availableCredits > 0);
+  }
+
+  function priceLabel(priceYuan) {
+    if (!/^\d+\.\d{2}$/.test(priceYuan || "")) return "";
+    return `¥${priceYuan.endsWith(".00") ? priceYuan.slice(0, -3) : priceYuan}`;
+  }
+
+  function defaultSleep(ms) {
+    return new Promise((resolve) => global.setTimeout(resolve, ms));
+  }
+
+  async function pollOrder({
+    fetchOrder,
+    intervalMs = POLL_INTERVAL_MS,
+    timeoutMs = POLL_TIMEOUT_MS,
+    sleep = defaultSleep,
+    now = () => Date.now(),
+  }) {
+    // 轮询服务端订单状态；服务端在待付时会主动向支付宝查单并验签。
+    const deadline = now() + timeoutMs;
+    let lastError = null;
+    for (;;) {
+      try {
+        const payload = await fetchOrder();
+        const status = payload?.order?.status;
+        if (status === "paid" || status === "used") return { status, payload };
+        lastError = null;
+      } catch (error) {
+        if (error?.status === 404) return { status: "missing", error };
+        lastError = error;
+      }
+      if (now() + intervalMs > deadline) {
+        return lastError ? { status: "error", error: lastError } : { status: "pending" };
+      }
+      await sleep(intervalMs);
+    }
+  }
+
+  global.LotteryPayment = Object.freeze({
+    PENDING_STORAGE_KEY,
+    LEGACY_AI_KEY_STORAGE_KEY,
+    RETURN_ORDER_PARAM,
+    POLL_INTERVAL_MS,
+    POLL_TIMEOUT_MS,
+    clearLegacyAiKey,
+    isOrderNo,
+    orderNoFromSearch,
+    urlWithoutReturnParams,
+    savePending,
+    readPending,
+    clearPending,
+    normalizeStatus,
+    needsPayment,
+    priceLabel,
+    pollOrder,
+  });
+})(globalThis);

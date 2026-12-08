@@ -1,0 +1,244 @@
+"""首页按次付费流程：无资格 → 确认支付 → 跳转支付宝 → 回跳 → 轮询确认 → 恢复表单并自动起盘。
+
+支付宝页面用同源地址模拟（下单接口返回的 pay_url 直接是回跳地址），所有 /api/payments/*
+与 /api/predict 都由 Playwright 拦截，不会触达真实支付宝或 DeepSeek。
+"""
+
+from __future__ import annotations
+
+import json
+
+from test_frontend_behavior import (  # noqa: F401  复用同一个 live server 与浏览器夹具
+    RITUAL_SETTLE_TIMEOUT_MS,
+    _fill_required_form,
+    _prediction_payload,
+    _speed_up_motion,
+    browser_page,
+    live_server_url,
+)
+
+ORDER_NO = "LL20261208123000abcdef012345"
+STATUS_UNPAID = {"enabled": True, "price_cents": 100, "price_yuan": "1.00", "available_credits": 0}
+
+
+def _json(route, payload, status=200):
+    route.fulfill(
+        status=status,
+        content_type="application/json",
+        body=json.dumps(payload, ensure_ascii=False),
+    )
+
+
+class PaymentApi:
+    """拦截支付与起盘接口，记录调用，允许测试中途切换订单状态。"""
+
+    def __init__(self, page, base_url, *, order_status="pending", status_payload=None):
+        self.base_url = base_url
+        self.order_status = order_status
+        self.status_payload = status_payload or STATUS_UNPAID
+        self.order_polls = 0
+        self.created_orders = 0
+        self.predict_bodies: list[dict] = []
+        self.predict_status = 200
+        page.route(f"{base_url}/api/payments/status", self._status)
+        page.route(f"{base_url}/api/payments/orders", self._create)
+        page.route(f"{base_url}/api/payments/orders/*", self._order)
+        page.route(f"{base_url}/api/predict", self._predict)
+
+    def _status(self, route):
+        _json(route, self.status_payload)
+
+    def _create(self, route):
+        assert route.request.method == "POST"
+        self.created_orders += 1
+        # 模拟支付宝付款后带着自己的参数回跳；这些参数不能被当成付款凭证。
+        pay_url = (
+            f"{self.base_url}/?payment_order={ORDER_NO}"
+            "&out_trade_no=" + ORDER_NO + "&trade_no=fake&sign=forged"
+        )
+        order = {"order_no": ORDER_NO, "status": "pending", "amount_cents": 100, "amount_yuan": "1.00"}
+        _json(route, {"order": order, "pay_url": pay_url}, status=201)
+
+    def _order(self, route):
+        self.order_polls += 1
+        order = {"order_no": ORDER_NO, "status": self.order_status, "amount_cents": 100, "amount_yuan": "1.00"}
+        credits = 1 if self.order_status == "paid" else 0
+        _json(route, {"order": order, "available_credits": credits})
+
+    def _predict(self, route):
+        self.predict_bodies.append(json.loads(route.request.post_data or "{}"))
+        if self.predict_status == 402:
+            detail = {
+                "code": "PAYMENT_REQUIRED",
+                "message": "本次起盘需支付 ¥1.00，支付完成后即可起盘。",
+                "price_cents": 100,
+                "price_yuan": "1.00",
+            }
+            _json(route, {"detail": detail}, status=402)
+            return
+        _json(route, _prediction_payload("ssq", [3, 8, 13, 18, 23, 28], [6]))
+
+
+def _wait_for_payment_status(page):
+    # 首页在加载时预取收费状态；点击前等它就绪，避免测试依赖网络先后顺序。
+    page.wait_for_function("() => state.payment.status !== null")
+
+
+def _open_home(page, base_url):
+    page.goto(base_url)
+    page.wait_for_function("() => !document.querySelector('#submitButton').disabled")
+    _wait_for_payment_status(page)
+    _speed_up_motion(page)
+
+
+def _submit_and_go_to_alipay(page, api):
+    _fill_required_form(page)
+    page.locator('input[name="name"]').fill("付费用户")
+    page.locator("#submitButton").click()
+    page.wait_for_function("() => document.querySelector('#paymentDialog').open")
+    assert "¥1" in page.locator("#paymentDialogTitle").inner_text()
+    assert api.predict_bodies == []
+    with page.expect_navigation():
+        page.locator("#confirmPaymentButton").click()
+
+
+def _wait_for_landed_prediction(page):
+    # 结果区在起盘开始时就会显示占位，必须等“已落盘”反馈才说明 /api/predict 已返回。
+    page.wait_for_function(
+        "() => document.querySelector('#generateFeedback').textContent.includes('已落盘')",
+        timeout=RITUAL_SETTLE_TIMEOUT_MS,
+    )
+
+
+def test_home_has_no_ai_settings_and_clears_legacy_key(live_server_url, browser_page):
+    browser_page.goto(live_server_url)
+    browser_page.evaluate("() => localStorage.setItem('lotteryLuck.deepseekApiKey.v1', 'sk-old')")
+    browser_page.reload()
+    browser_page.wait_for_function("() => Boolean(window.LotteryPayment)")
+
+    assert browser_page.locator("#aiSettingsButton").count() == 0
+    assert browser_page.locator("#aiSettingsDialog").count() == 0
+    browser_page.wait_for_function(
+        "() => localStorage.getItem('lotteryLuck.deepseekApiKey.v1') === null"
+    )
+
+
+def test_prediction_without_credit_pays_then_resumes_automatically(live_server_url, browser_page):
+    api = PaymentApi(browser_page, live_server_url, order_status="pending")
+    _open_home(browser_page, live_server_url)
+
+    _submit_and_go_to_alipay(browser_page, api)
+    assert api.created_orders == 1
+
+    # 回跳后先显示确认中；第二次轮询时“支付宝”确认已付款。
+    browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
+    assert "确认" in browser_page.locator("#paymentDialogHint").inner_text()
+    api.order_status = "paid"
+    _wait_for_landed_prediction(browser_page)
+
+    assert len(api.predict_bodies) == 1
+    body = api.predict_bodies[0]
+    assert body["name"] == "付费用户"
+    assert body["birth_place"] == "杭州"
+    assert body["birth_hour"] == "辰"
+    assert body["game_key"] == "ssq"
+    assert "?" not in browser_page.url
+    assert browser_page.evaluate(
+        "() => sessionStorage.getItem('lotteryLuck.pendingPayment.v1')"
+    ) is None
+    assert not browser_page.evaluate("() => document.querySelector('#paymentDialog').open")
+    assert browser_page.locator('input[name="name"]').input_value() == "付费用户"
+
+
+def test_unconfirmed_payment_offers_recheck_and_repay(live_server_url, browser_page):
+    api = PaymentApi(browser_page, live_server_url, order_status="pending")
+    browser_page.clock.install()
+    _open_home(browser_page, live_server_url)
+    _submit_and_go_to_alipay(browser_page, api)
+
+    browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
+    for _ in range(40):
+        if browser_page.locator("#recheckPaymentButton").is_visible():
+            break
+        browser_page.clock.fast_forward(3000)
+        browser_page.wait_for_timeout(50)
+
+    assert browser_page.locator("#recheckPaymentButton").is_visible()
+    assert "重新支付" in browser_page.locator("#confirmPaymentButton").inner_text()
+    assert "暂未确认" in browser_page.locator("#paymentDialogHint").inner_text()
+    assert api.predict_bodies == []
+
+    api.order_status = "paid"
+    browser_page.locator("#recheckPaymentButton").click()
+    browser_page.wait_for_function(
+        "() => !document.querySelector('#paymentDialog').open",
+        timeout=RITUAL_SETTLE_TIMEOUT_MS,
+    )
+    for _ in range(40):
+        if api.predict_bodies:
+            break
+        browser_page.clock.fast_forward(1000)
+        browser_page.wait_for_timeout(50)
+    assert len(api.predict_bodies) == 1
+    assert api.predict_bodies[0]["name"] == "付费用户"
+
+
+def test_cancel_keeps_form_and_does_not_create_order(live_server_url, browser_page):
+    api = PaymentApi(browser_page, live_server_url)
+    _open_home(browser_page, live_server_url)
+    _fill_required_form(browser_page)
+
+    browser_page.locator("#submitButton").click()
+    browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
+    browser_page.locator("#cancelPaymentButton").click()
+
+    assert not browser_page.evaluate("() => document.querySelector('#paymentDialog').open")
+    assert api.created_orders == 0
+    assert api.predict_bodies == []
+    assert browser_page.locator('input[name="name"]').input_value() == "测试用户"
+
+
+def test_prediction_with_credit_skips_payment(live_server_url, browser_page):
+    credited = {**STATUS_UNPAID, "available_credits": 1}
+    api = PaymentApi(browser_page, live_server_url, status_payload=credited)
+    _open_home(browser_page, live_server_url)
+    _fill_required_form(browser_page)
+
+    browser_page.locator("#submitButton").click()
+    _wait_for_landed_prediction(browser_page)
+
+    assert api.created_orders == 0
+    assert len(api.predict_bodies) == 1
+
+
+def test_server_payment_required_opens_payment_dialog(live_server_url, browser_page):
+    credited = {**STATUS_UNPAID, "available_credits": 1}
+    api = PaymentApi(browser_page, live_server_url, status_payload=credited)
+    api.predict_status = 402
+    _open_home(browser_page, live_server_url)
+    _fill_required_form(browser_page)
+
+    browser_page.locator("#submitButton").click()
+
+    browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
+    assert "¥1" in browser_page.locator("#paymentDialogTitle").inner_text()
+    assert api.created_orders == 0
+
+
+def test_paid_prediction_in_flight_is_not_abandoned_by_tab_switch(live_server_url, browser_page):
+    credited = {**STATUS_UNPAID, "available_credits": 1}
+    api = PaymentApi(browser_page, live_server_url, status_payload=credited)
+    browser_page.goto(live_server_url)
+    browser_page.wait_for_function("() => !document.querySelector('#submitButton').disabled")
+    _wait_for_payment_status(browser_page)
+    _speed_up_motion(browser_page, gated=True)
+    _fill_required_form(browser_page)
+
+    browser_page.locator("#submitButton").click()
+    browser_page.wait_for_function("() => window.__motionResolveStarted === true")
+    # 起盘动效遮罩会挡住指针，直接派发点击事件模拟用户切换彩种。
+    browser_page.evaluate("() => document.querySelector('button[data-game=\"dlt\"]').click()")
+
+    assert "完成后再切换彩种" in browser_page.locator("#generateFeedback").inner_text()
+    assert browser_page.locator('button[data-game="ssq"]').get_attribute("aria-pressed") == "true"
+    assert len(api.predict_bodies) == 1

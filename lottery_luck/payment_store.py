@@ -1,0 +1,239 @@
+"""按次付费订单的存取（本地 SQLite 与 Turso libSQL 通用）。
+
+一笔订单的状态只会沿 pending → paid → used 前进；起盘失败时 used 可退回 paid。
+“一笔 paid 订单”就是一次起盘资格。所有状态迁移都用带旧状态条件的 UPDATE，
+再看影响行数判断是否抢到，从而在并发请求下不重复入账、不重复使用。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from typing import Any, Callable, TypeVar
+
+STATUS_PENDING = "pending"
+STATUS_PAID = "paid"
+STATUS_USED = "used"
+MAX_CLAIM_ATTEMPTS = 5
+
+CREATE_PAYMENT_ORDERS_SQL = """
+CREATE TABLE IF NOT EXISTS payment_orders (
+  order_no TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  status TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'used')),
+  alipay_trade_no TEXT,
+  created_at TEXT NOT NULL,
+  paid_at TEXT,
+  used_at TEXT,
+  checked_at TEXT,
+  updated_at TEXT NOT NULL
+)
+"""
+
+CREATE_PAYMENT_ORDERS_CLIENT_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_payment_orders_client_status
+ON payment_orders (client_id, status, paid_at)
+"""
+
+ORDER_COLUMNS = (
+    "order_no, client_id, amount_cents, status, alipay_trade_no, "
+    "created_at, paid_at, used_at, checked_at"
+)
+
+_SCHEMA_LOCK = threading.Lock()
+T = TypeVar("T")
+
+
+def ensure_payment_orders_table(connection: Any) -> None:
+    with _SCHEMA_LOCK:
+        connection.execute(CREATE_PAYMENT_ORDERS_SQL)
+        connection.execute(CREATE_PAYMENT_ORDERS_CLIENT_INDEX_SQL)
+        connection.commit()
+
+
+def _with_table(connection: Any, operation: Callable[[], T]) -> T:
+    """首次使用时建表：与 write_limits 一样，遇到 no such table 再建表重试一次。"""
+    try:
+        return operation()
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+    except Exception as exc:  # libSQL 的异常类型不是 sqlite3 的，只能按消息识别
+        if "no such table" not in str(exc).lower():
+            raise
+    if getattr(connection, "in_transaction", False):
+        connection.rollback()
+    ensure_payment_orders_table(connection)
+    return operation()
+
+
+def _iso(moment: datetime | None) -> str:
+    current = moment or datetime.now(timezone.utc)
+    aware = current if current.tzinfo else current.replace(tzinfo=timezone.utc)
+    return aware.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _row_to_order(row: Any) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    keys = [column.strip() for column in ORDER_COLUMNS.split(",")]
+    return {key: row[index] for index, key in enumerate(keys)}
+
+
+def insert_order(
+    connection: Any,
+    *,
+    order_no: str,
+    client_id: str,
+    amount_cents: int,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    created_at = _iso(now)
+
+    def operation() -> None:
+        connection.execute(
+            """
+            INSERT INTO payment_orders (
+                order_no, client_id, amount_cents, status, created_at, updated_at
+            ) VALUES (?, ?, ?, 'pending', ?, ?)
+            """,
+            (order_no, client_id, amount_cents, created_at, created_at),
+        )
+        connection.commit()
+
+    _with_table(connection, operation)
+    order = find_order(connection, order_no)
+    if order is None:
+        raise RuntimeError("payment order was not persisted")
+    return order
+
+
+def find_order(connection: Any, order_no: str) -> dict[str, Any] | None:
+    def operation() -> Any:
+        return connection.execute(
+            f"SELECT {ORDER_COLUMNS} FROM payment_orders WHERE order_no = ?",
+            (order_no,),
+        ).fetchone()
+
+    return _row_to_order(_with_table(connection, operation))
+
+
+def mark_paid(
+    connection: Any,
+    order_no: str,
+    *,
+    trade_no: str,
+    now: datetime | None = None,
+) -> bool:
+    """待付 → 已付未用。只有本次调用真正完成迁移才返回 True（幂等入账的关键）。"""
+    stamp = _iso(now)
+
+    def operation() -> int:
+        cursor = connection.execute(
+            """
+            UPDATE payment_orders
+            SET status = 'paid', alipay_trade_no = ?, paid_at = ?, updated_at = ?
+            WHERE order_no = ? AND status = 'pending'
+            """,
+            (trade_no, stamp, stamp, order_no),
+        )
+        connection.commit()
+        return int(cursor.rowcount)
+
+    return _with_table(connection, operation) == 1
+
+
+def record_checked(connection: Any, order_no: str, *, now: datetime | None = None) -> None:
+    stamp = _iso(now)
+
+    def operation() -> None:
+        connection.execute(
+            "UPDATE payment_orders SET checked_at = ?, updated_at = ? WHERE order_no = ?",
+            (stamp, stamp, order_no),
+        )
+        connection.commit()
+
+    _with_table(connection, operation)
+
+
+def count_available(connection: Any, client_id: str) -> int:
+    def operation() -> Any:
+        return connection.execute(
+            "SELECT COUNT(*) FROM payment_orders WHERE client_id = ? AND status = 'paid'",
+            (client_id,),
+        ).fetchone()
+
+    row = _with_table(connection, operation)
+    return int(row[0]) if row is not None else 0
+
+
+def _oldest_paid_order_no(connection: Any, client_id: str) -> str | None:
+    row = connection.execute(
+        """
+        SELECT order_no FROM payment_orders
+        WHERE client_id = ? AND status = 'paid'
+        ORDER BY paid_at, order_no
+        LIMIT 1
+        """,
+        (client_id,),
+    ).fetchone()
+    return str(row[0]) if row is not None else None
+
+
+def _mark_used(connection: Any, order_no: str, stamp: str) -> bool:
+    cursor = connection.execute(
+        """
+        UPDATE payment_orders
+        SET status = 'used', used_at = ?, updated_at = ?
+        WHERE order_no = ? AND status = 'paid'
+        """,
+        (stamp, stamp, order_no),
+    )
+    connection.commit()
+    return int(cursor.rowcount) == 1
+
+
+def claim_paid_order(
+    connection: Any,
+    client_id: str,
+    *,
+    now: datetime | None = None,
+) -> str | None:
+    """原子地消耗该 client 最早的一笔已付未用订单，返回订单号；没有可用资格返回 None。
+
+    先选出候选，再用 `WHERE status = 'paid'` 的条件 UPDATE 抢占；影响行数为 0 说明被并发
+    请求抢走，换下一笔重试，因此同一笔订单永远只会被一次起盘用掉。
+    """
+    stamp = _iso(now)
+
+    def operation() -> str | None:
+        for _ in range(MAX_CLAIM_ATTEMPTS):
+            order_no = _oldest_paid_order_no(connection, client_id)
+            if order_no is None:
+                return None
+            if _mark_used(connection, order_no, stamp):
+                return order_no
+        return None
+
+    return _with_table(connection, operation)
+
+
+def release_used_order(connection: Any, order_no: str, *, now: datetime | None = None) -> bool:
+    """起盘失败时把资格退回：已用 → 已付未用。"""
+    stamp = _iso(now)
+
+    def operation() -> int:
+        cursor = connection.execute(
+            """
+            UPDATE payment_orders
+            SET status = 'paid', used_at = NULL, updated_at = ?
+            WHERE order_no = ? AND status = 'used'
+            """,
+            (stamp, order_no),
+        )
+        connection.commit()
+        return int(cursor.rowcount)
+
+    return _with_table(connection, operation) == 1
