@@ -413,3 +413,23 @@ def test_paid_notification_without_amount_or_trade_no_is_rejected(config, keys):
 def test_waiting_notification_is_not_paid(config, keys):
     params = signed_notification(keys, out_trade_no=ORDER_NO, trade_status="WAIT_BUYER_PAY")
     assert not alipay.verify_notification(config, params).is_paid
+
+
+def test_httpx_transport_declares_utf8_form_charset(monkeypatch):
+    """真实网关按请求头的 charset 决定应答编码与签名字节；缺省时按 GBK 应答，验签必然失败。"""
+    import httpx
+
+    from lottery_luck import alipay
+
+    captured = {}
+
+    def fake_post(url, **kwargs):
+        captured.update(kwargs)
+        return httpx.Response(200, text="{}", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    alipay.HttpxGatewayTransport().post_form("https://gateway.invalid/gateway.do", {"a": "中"})
+
+    assert captured["headers"]["Content-Type"] == "application/x-www-form-urlencoded;charset=utf-8"
+    assert captured["data"] == {"a": "中"}

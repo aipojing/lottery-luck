@@ -37,6 +37,8 @@ TRADE_NOT_EXIST = "ACQ.TRADE_NOT_EXIST"
 SUCCESS_CODE = "10000"
 DOMESTIC_CURRENCY = "CNY"
 GATEWAY_TIMEOUT_SECONDS = 10.0
+# 支付宝按请求头的 charset 决定应答编码和签名所覆盖的字节；不声明时按 GBK 应答，UTF-8 验签必然失败。
+FORM_CONTENT_TYPE = "application/x-www-form-urlencoded;charset=utf-8"
 BEIJING = timezone(timedelta(hours=8))
 BEIJING_FORMAT = "%Y-%m-%d %H:%M:%S"
 ORDER_NO_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
@@ -100,7 +102,12 @@ class HttpxGatewayTransport:
 
     def post_form(self, url: str, params: Mapping[str, str]) -> GatewayResponse:
         try:
-            response = httpx.post(url, data=dict(params), timeout=self._timeout)
+            response = httpx.post(
+                url,
+                data=dict(params),
+                headers={"Content-Type": FORM_CONTENT_TYPE},
+                timeout=self._timeout,
+            )
         except httpx.HTTPError as exc:
             raise AlipayGatewayError(f"gateway transport failed: {type(exc).__name__}") from exc
         return GatewayResponse(response.status_code, response.text)
