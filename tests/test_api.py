@@ -836,7 +836,7 @@ def test_commercial_routes_are_dormant_when_quota_is_disabled(monkeypatch):
         client.get("/api/cloud/fortune-records", headers=headers),
     )
 
-    assert [response.status_code for response in responses] == [404, 404, 404, 404]
+    assert [response.status_code for response in responses] == [404, 405, 404, 404]
 
 
 def test_mock_unlock_and_cloud_record_endpoints(tmp_path, monkeypatch):
@@ -845,11 +845,12 @@ def test_mock_unlock_and_cloud_record_endpoints(tmp_path, monkeypatch):
     app.dependency_overrides[get_repository] = lambda: repo
     headers = {"X-Lottery-Client-Id": "client-cloud"}
     try:
-        unlock = client.post(
+        missing = client.post(
             "/api/quota/mock-unlock",
             headers=headers,
             json={"kind": "package", "units": 6},
         )
+        unlock = repo.mock_unlock_quota("client-cloud", kind="package", units=6)
         save = client.post(
             "/api/cloud/fortune-records",
             headers=headers,
@@ -859,8 +860,8 @@ def test_mock_unlock_and_cloud_record_endpoints(tmp_path, monkeypatch):
     finally:
         app.dependency_overrides.clear()
 
-    assert unlock.status_code == 200
-    assert unlock.json()["quota"]["is_paid"] is True
+    assert missing.status_code == 405
+    assert unlock["quota"]["is_paid"] is True
     assert save.status_code == 200
     assert save.json()["record"]["storage_state"] == "cloud"
     assert records.json()["records"][0]["id"] == "r-cloud"
@@ -887,11 +888,12 @@ def test_cloud_record_endpoint_rejects_unknown_sensitive_and_oversize_payloads(
     app.dependency_overrides[get_repository] = lambda: repo
     headers = {"X-Lottery-Client-Id": "client-cloud"}
     try:
-        unlock = client.post(
+        missing = client.post(
             "/api/quota/mock-unlock",
             headers=headers,
             json={"kind": "package", "units": 6},
         )
+        repo.mock_unlock_quota("client-cloud", kind="package", units=6)
         response = client.post(
             "/api/cloud/fortune-records",
             headers=headers,
@@ -901,7 +903,7 @@ def test_cloud_record_endpoint_rejects_unknown_sensitive_and_oversize_payloads(
     finally:
         app.dependency_overrides.clear()
 
-    assert unlock.status_code == 200
+    assert missing.status_code == 405
     assert response.status_code == 400
     assert records.json()["records"] == []
     assert "隐私姓名-Sentinel" not in response.text
@@ -916,11 +918,12 @@ def test_cloud_record_endpoint_does_not_echo_pii_looking_unknown_field_name(
     headers = {"X-Lottery-Client-Id": "client-cloud"}
     pii_field_name = "birthDate_1988_12_31_隐私姓名"
     try:
-        client.post(
+        missing = client.post(
             "/api/quota/mock-unlock",
             headers=headers,
             json={"kind": "package", "units": 6},
         )
+        repo.mock_unlock_quota("client-cloud", kind="package", units=6)
         response = client.post(
             "/api/cloud/fortune-records",
             headers=headers,
@@ -936,6 +939,7 @@ def test_cloud_record_endpoint_does_not_echo_pii_looking_unknown_field_name(
     finally:
         app.dependency_overrides.clear()
 
+    assert missing.status_code == 405
     assert response.status_code == 400
     assert pii_field_name not in response.text
     assert "birthDate" not in response.text

@@ -240,6 +240,22 @@ def _handle_sqlite_error(exc: sqlite3.Error) -> None:
     raise HTTPException(status_code=503, detail=PLAN_SERVICE_UNAVAILABLE) from exc
 
 
+def _enforce_plan_writes(repo: LotteryRepository, http_request: Request, client_id: str) -> None:
+    try:
+        enforce_request_write_limits(
+            repo,
+            http_request,
+            client_id=client_id,
+            category="plans",
+        )
+    except WriteRateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="write rate limit exceeded",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+
+
 @router.post("/plans", status_code=201)
 def create_plan(
     request: PlanCreateRequest,
@@ -251,20 +267,9 @@ def create_plan(
     ] = None,
 ) -> dict[str, Any]:
     client_id = _client_id(x_lottery_client_id)
+    _enforce_plan_writes(repo, http_request, client_id)
     try:
-        enforce_request_write_limits(
-            repo,
-            http_request,
-            client_id=client_id,
-            category="plans",
-        )
         plan = repo.create_plan_lifecycle(client_id, request.to_domain_payload())
-    except WriteRateLimitExceeded as exc:
-        raise HTTPException(
-            status_code=429,
-            detail="write rate limit exceeded",
-            headers={"Retry-After": str(exc.retry_after)},
-        ) from exc
     except (
         PlanDrawUnavailableError,
         PlanNotFoundError,
@@ -322,6 +327,7 @@ def get_plan(
 def patch_plan(
     plan_id: str,
     request: PlanPatchRequest,
+    http_request: Request,
     repo: Annotated[LotteryRepository, Depends(get_repository)],
     x_lottery_client_id: Annotated[
         str | None,
@@ -329,6 +335,7 @@ def patch_plan(
     ] = None,
 ) -> dict[str, Any]:
     client_id = _client_id(x_lottery_client_id)
+    _enforce_plan_writes(repo, http_request, client_id)
     try:
         plan = repo.update_plan(client_id, plan_id, request.to_domain_updates())
     except ValueError as exc:
@@ -390,6 +397,7 @@ def review_plan(
 @router.post("/plans/{plan_id}/carry-forward")
 def carry_forward_plan(
     plan_id: str,
+    http_request: Request,
     repo: Annotated[LotteryRepository, Depends(get_repository)],
     request: CarryForwardRequest | None = None,
     x_lottery_client_id: Annotated[
@@ -398,6 +406,7 @@ def carry_forward_plan(
     ] = None,
 ) -> dict[str, Any]:
     client_id = _client_id(x_lottery_client_id)
+    _enforce_plan_writes(repo, http_request, client_id)
     try:
         carried = repo.carry_forward_plan_lifecycle(
             client_id,

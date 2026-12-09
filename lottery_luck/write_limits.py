@@ -32,8 +32,8 @@ PREDICT_WINDOW_SECONDS = 3600
 # 同一张已付订单，一小时内最多退回 3 次，避免失败重试反复打模型。
 PREDICT_REFUND_LIMIT = 3
 PREDICT_REFUND_WINDOW_SECONDS = 3600
-# 管理口令猜错：同一网络一小时最多 8 次。计数在进程内，见 admin_auth。
-ADMIN_FAILURE_LIMIT = 8
+# 管理口令猜错：同一网络一小时最多 20 次。计数在进程内，见 admin_auth。
+ADMIN_FAILURE_LIMIT = 20
 ADMIN_FAILURE_WINDOW_SECONDS = 3600
 
 CREATE_WRITE_LIMITS_SQL = """

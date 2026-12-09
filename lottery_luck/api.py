@@ -24,13 +24,7 @@ from .ai_features import (
     DeepSeekFlashProvider,
     NullAiProvider,
 )
-from .admin_auth import (
-    ADMIN_TOKEN_HEADER,
-    AUTH_DETAIL,
-    AUTH_SCHEME,
-    admin_token_is_valid,
-    require_admin,
-)
+from .admin_auth import reject_admin_request, require_admin
 from .analysis import (
     analyze_number_pool,
     backtest_strategy,
@@ -48,6 +42,7 @@ from .candidate_bounds import (
     PUBLIC_ANALYSIS_WINDOW,
 )
 from . import auto_update, scheduler
+from .cron_auth import cron_authorized
 from .crawler import crawl_cwl_games
 from .config import PROJECT_ROOT, env_flag, quota_enabled
 from .data_health import build_data_health_report, build_public_freshness
@@ -185,14 +180,10 @@ async def limit_product_event_payload_size(request: Request, call_next):
 
 @app.middleware("http")
 async def require_admin_for_api_prefix(request: Request, call_next):
-    if request.url.path.startswith("/api/admin/") and not admin_token_is_valid(
-        request.headers.get(ADMIN_TOKEN_HEADER)
-    ):
-        return JSONResponse(
-            {"detail": AUTH_DETAIL},
-            status_code=401,
-            headers={"WWW-Authenticate": AUTH_SCHEME},
-        )
+    if request.url.path.startswith("/api/admin/"):
+        blocked = reject_admin_request(request)
+        if blocked is not None:
+            return blocked
     return await call_next(request)
 
 
@@ -332,11 +323,6 @@ class ReviewRequest(BaseModel):
     main: list[int] = Field(default_factory=list)
     special: list[int] = Field(default_factory=list)
     fortune_eye: int | None = None
-
-
-class MockUnlockRequest(BaseModel):
-    kind: Literal["member", "package"] = "package"
-    units: int | None = Field(default=None, ge=1, le=99999)
 
 
 class CloudRecordRequest(BaseModel):
@@ -590,28 +576,6 @@ def quota_status(
 
 
 @app.post(
-    "/api/quota/mock-unlock",
-    include_in_schema=False,
-    dependencies=[Depends(require_commercial_routes)],
-)
-def quota_mock_unlock(
-    request: MockUnlockRequest,
-    repo: Annotated[LotteryRepository, Depends(get_repository)],
-    x_lottery_client_id: Annotated[
-        str | None,
-        Header(alias="X-Lottery-Client-Id"),
-    ] = None,
-) -> dict[str, Any]:
-    client_id = _client_id(x_lottery_client_id)
-    if not client_id:
-        raise HTTPException(status_code=400, detail="X-Lottery-Client-Id is required")
-    try:
-        return repo.mock_unlock_quota(client_id, kind=request.kind, units=request.units)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.post(
     "/api/cloud/fortune-records",
     include_in_schema=False,
     dependencies=[Depends(require_commercial_routes)],
@@ -765,8 +729,7 @@ def admin_crawl_cwl(
 def cron_crawl(
     authorization: Annotated[str | None, Header(alias="Authorization")] = None,
 ) -> dict[str, Any]:
-    cron_secret = os.getenv("CRON_SECRET", "")
-    if not cron_secret or authorization != f"Bearer {cron_secret}":
+    if not cron_authorized(authorization):
         raise HTTPException(status_code=401, detail="cron authorization required")
 
     try:

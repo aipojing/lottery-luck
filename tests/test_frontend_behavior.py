@@ -9286,3 +9286,93 @@ def test_digit_game_backtest_shows_the_direct_play_note(live_server_url, browser
     browser_page.wait_for_selector(".strategy-profit")
 
     assert "3d/pl3 按直选口径回测" in browser_page.locator(".strategy-settle-note").inner_text()
+
+
+def test_tool_pages_keep_pasted_markup_as_text(live_server_url, browser_page):
+    markup = '<img src=x onerror=alert(1)><a href="https://evil.example">点我</a><script>alert(1)</script>'
+    page = browser_page
+    page.set_default_timeout(8000)
+    page.goto(f"{live_server_url}/tools.html?game=ssq&tool=quick")
+    page.wait_for_selector('#toolWorkbench input[name="count"]')
+    page.route(
+        "**/api/tools/ssq/**",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(
+                {
+                    "entries": [{"main": [1, 2, 3, 4, 5, 6], "special": [7], "text": markup}],
+                    "ticket_count": 1,
+                    "total_cost": 2,
+                }
+            ),
+        )
+        if route.request.method == "POST"
+        else route.fallback(),
+    )
+    page.route(
+        "**/api/prize-check/ssq",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(
+                {
+                    "issue": "2026001",
+                    "draw": {
+                        "main_numbers": [1, 2, 3, 4, 5, 6],
+                        "special_numbers": [7],
+                        "draw_date": "2026-06-16",
+                    },
+                    "totals": {"cost": 2, "amount": 0, "net": -2, "winning_count": 0},
+                    "results": [{"index": 0, "play_type": "direct", "grade_key": "", "amount": 0}],
+                    "invalid_lines": [{"line": 2, "text": markup}],
+                }
+            ),
+        ),
+    )
+    page.evaluate(
+        """(text) => {
+          localStorage.clear();
+          LotteryTools.addEntriesToBasket('ssq', [{
+            main: [1, 2, 3, 4, 5, 6],
+            special: [7],
+            text,
+          }], 'quick');
+        }""",
+        markup,
+    )
+
+    basket = page.locator("#basketEntries")
+    assert markup in basket.inner_text()
+    assert basket.locator("img, a, script").count() == 0
+    assert basket.locator("[data-remove-basket]").inner_text() == "移除"
+    page.click('[data-tool-card="reduce"]')
+    page.wait_for_selector(".reduce-entries")
+    reduce_entries = page.locator(".reduce-entries")
+    assert markup in reduce_entries.inner_text()
+    assert reduce_entries.locator("img, a, script").count() == 0
+    assert reduce_entries.locator('input[name="basket_entry"]').count() == 1
+
+    page.click('[data-tool-card="quick"]')
+    page.click('#toolWorkbench button[type="submit"]')
+    page.wait_for_selector("[data-result-entry]")
+    result = page.locator("#toolResult")
+    assert markup in result.locator("[data-result-entry] span").first.inner_text()
+    assert result.locator("img, a, script").count() == 0
+    assert result.locator("#addAllResults, #copyResults, #clearResults").count() == 3
+    assert result.locator("[data-copy-result], [data-add-result], [data-replace-result]").count() == 3
+    page.click("[data-remove-basket]")
+    assert page.locator("#basketCount").inner_text() == "0"
+
+    page.click('[data-tool-card="check"]')
+    page.wait_for_selector("textarea[name='check_text']")
+    page.check("input[name='check_source'][value='text']")
+    page.fill("textarea[name='check_text']", f"{markup}\nbad line")
+    page.fill("input[name='issue_text']", "2026001")
+    page.click(".tool-submit")
+    page.wait_for_selector(".check-invalid")
+    checked = page.locator("#toolResult")
+    assert markup in checked.locator(".check-invalid").inner_text()
+    assert markup in checked.locator(".check-detail td").first.inner_text()
+    assert checked.locator("img, a, script").count() == 0
+    assert "中奖核对结果仅供参考" in checked.locator(".check-disclaimer").inner_text()

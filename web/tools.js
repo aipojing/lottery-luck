@@ -519,7 +519,10 @@
   function basketCheckboxes(gameKey) {
     const entries = readBasket().games[gameKey];
     if (!entries.length) return "<p class=\"tool-empty\">当前彩种的号码篮为空，请先从结果中加入号码。</p>";
-    return entries.map((entry, index) => `<label class="basket-check"><input type="checkbox" name="basket_entry" value="${index}" checked> ${entry.text || entry.main.join(" ")}</label>`).join("");
+    return entries.map((entry, index) => {
+      const label = escapeHtml(entry.text || entry.main.join(" "));
+      return `<label class="basket-check"><input type="checkbox" name="basket_entry" value="${index}" checked> ${label}</label>`;
+    }).join("");
   }
 
   function applySurfaceLabels(game) {
@@ -618,7 +621,7 @@
     const mobileCost = document.querySelector("#mobileBasketCost");
     if (mobileCost) mobileCost.textContent = `${basketEstimatedCost(game, entries)} 元`;
     if (empty) empty.hidden = entries.length > 0;
-    if (list) list.innerHTML = entries.map((entry, index) => `<li><span>${entry.text || entry.main.join(" ")}</span><button type="button" data-remove-basket="${index}">移除</button></li>`).join("");
+    if (list) fillBasketList(list, entries);
   }
 
   function selectedNumbers(form, zone, state) {
@@ -883,6 +886,140 @@
       + ` · 盈亏 ${sign}${Math.abs(net).toLocaleString("zh-CN")} 元 · 中奖 ${Number(totals.winning_count || 0)} 注`;
   }
 
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll("\"", "&quot;");
+  }
+
+  function textElement(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    node.textContent = text;
+    return node;
+  }
+
+  function labeledButton(id, label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = id;
+    button.textContent = label;
+    return button;
+  }
+
+  function indexedButton(attribute, index, label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset[attribute] = String(index);
+    button.textContent = label;
+    return button;
+  }
+
+  function fillBasketList(list, entries) {
+    list.replaceChildren();
+    (entries || []).forEach((entry, index) => {
+      const item = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = entry.text || (entry.main || []).join(" ");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.removeBasket = String(index);
+      button.textContent = "移除";
+      item.append(label, button);
+      list.append(item);
+    });
+  }
+
+  function resultActions(tool) {
+    const actions = document.createElement("div");
+    actions.className = "result-actions";
+    actions.append(
+      labeledButton("addAllResults", "全部加入号码篮"),
+      labeledButton("copyResults", "复制全部"),
+    );
+    if (tool === "organize") actions.append(labeledButton("downloadResults", "下载当前 CSV"));
+    actions.append(labeledButton("clearResults", "清空当前结果"));
+    return actions;
+  }
+
+  function resultList(entries, tool) {
+    const list = document.createElement("ol");
+    list.className = "result-list";
+    entries.forEach((entry, index) => {
+      const item = document.createElement("li");
+      item.dataset.resultEntry = "";
+      const label = document.createElement("span");
+      label.textContent = entry.text || (entry.main || []).join(" ");
+      const buttons = document.createElement("span");
+      buttons.className = "result-entry-actions";
+      buttons.append(
+        indexedButton("copyResult", index, "复制"),
+        indexedButton("addResult", index, "加入"),
+      );
+      if (tool === "quick") buttons.append(indexedButton("replaceResult", index, "换一组"));
+      item.append(label, buttons);
+      list.append(item);
+    });
+    return list;
+  }
+
+  function checkSummarySection(payload, drawText, totals) {
+    const section = document.createElement("section");
+    section.className = "check-summary";
+    section.append(textElement("p", "check-draw", `开奖号码 ${drawText} · ${payload.draw?.draw_date || ""}`));
+    section.append(textElement("p", "check-total", checkSummaryText(totals)));
+    const pending = Number(totals.pending_count || 0);
+    if (pending) {
+      section.append(textElement("p", "check-pending", `含 ${pending} 注奖金待官方公布，未计入合计`));
+    }
+    return section;
+  }
+
+  function invalidLineList(invalid) {
+    const list = document.createElement("ul");
+    list.className = "check-invalid";
+    invalid.forEach((line) => {
+      list.append(textElement("li", "", `第 ${line.line} 行无法识别：${line.text}`));
+    });
+    return list;
+  }
+
+  function checkDetailRow(gameKey, entry, result) {
+    const won = Boolean(result.grade_key);
+    const row = document.createElement("tr");
+    row.className = won ? "check-row is-winning" : "check-row";
+    [
+      checkNumberText(gameKey, entry),
+      checkPlayLabel(result.play_type),
+      won ? result.grade_name : "未中",
+      won ? checkHitText(result) : EMPTY_CELL,
+      checkMoney(result.amount),
+    ].forEach((value) => row.append(textElement("td", "", value)));
+    return row;
+  }
+
+  function checkDetailTable(gameKey, sentEntries, results) {
+    const table = document.createElement("table");
+    table.className = "check-detail";
+    const head = document.createElement("thead");
+    head.innerHTML = "<tr><th>号码</th><th>玩法</th><th>奖级</th><th>命中</th><th>奖金</th></tr>";
+    const body = document.createElement("tbody");
+    results.forEach((result) => {
+      body.append(checkDetailRow(gameKey, sentEntries[result.index], result));
+    });
+    table.append(head, body);
+    return table;
+  }
+
+  function fillCheckResult(body, payload, gameKey, sentEntries, drawText, totals, results, invalid) {
+    body.append(checkSummarySection(payload, drawText, totals));
+    if (invalid.length) body.append(invalidLineList(invalid));
+    body.append(checkDetailTable(gameKey, sentEntries, results));
+    body.append(textElement("p", "check-disclaimer", PRIZE_CHECK_DISCLAIMER));
+  }
+
   function renderCheckResult(payload, gameKey, sentEntries) {
     const panel = document.querySelector("#toolResult");
     panel.querySelector("#resultTitle").textContent = `第${payload.issue}期核对结果`;
@@ -895,30 +1032,9 @@
       main: payload.draw?.main_numbers || [],
       special: payload.draw?.special_numbers || [],
     });
-    const pending = Number(totals.pending_count || 0);
     const body = document.createElement("div");
     body.className = "tool-result-body";
-    body.innerHTML = `
-      <section class="check-summary">
-        <p class="check-draw">开奖号码 ${drawText} · ${payload.draw?.draw_date || ""}</p>
-        <p class="check-total">${checkSummaryText(totals)}</p>
-        ${pending ? `<p class="check-pending">含 ${pending} 注奖金待官方公布，未计入合计</p>` : ""}
-      </section>
-      ${invalid.length ? `<ul class="check-invalid">${invalid.map((line) => `<li>第 ${line.line} 行无法识别：${line.text}</li>`).join("")}</ul>` : ""}
-      <table class="check-detail">
-        <thead><tr><th>号码</th><th>玩法</th><th>奖级</th><th>命中</th><th>奖金</th></tr></thead>
-        <tbody>${results.map((result) => {
-          const entry = sentEntries[result.index];
-          const won = Boolean(result.grade_key);
-          return `<tr class="check-row${won ? " is-winning" : ""}">`
-            + `<td>${checkNumberText(gameKey, entry)}</td>`
-            + `<td>${checkPlayLabel(result.play_type)}</td>`
-            + `<td>${won ? result.grade_name : "未中"}</td>`
-            + `<td>${won ? checkHitText(result) : EMPTY_CELL}</td>`
-            + `<td>${checkMoney(result.amount)}</td></tr>`;
-        }).join("")}</tbody>
-      </table>
-      <p class="check-disclaimer">${PRIZE_CHECK_DISCLAIMER}</p>`;
+    fillCheckResult(body, payload, gameKey, sentEntries, drawText, totals, results, invalid);
     panel.querySelector("#costSummary").before(body);
     panel.querySelector("#costSummary").textContent = `本次核对 ${results.length} 注，投入 ${Number(totals.cost || 0)} 元`;
     panel.dataset.resultGame = gameKey;
@@ -938,15 +1054,13 @@
     panel.querySelector("#resultEmpty")?.remove();
     const body = document.createElement("div");
     body.className = "tool-result-body";
-    if (trimmed) body.innerHTML = `<p class="tool-warning">共 ${payload.ticket_count} 注，数量较多，未展开全部号码。${(payload.warnings || []).join(" ")}</p>`;
-    else if (entries.length) {
-      const organizationDownload = tool === "organize" ? '<button id="downloadResults" type="button">下载当前 CSV</button>' : "";
-      body.innerHTML = `<div class="result-actions"><button id="addAllResults" type="button">全部加入号码篮</button><button id="copyResults" type="button">复制全部</button>${organizationDownload}<button id="clearResults" type="button">清空当前结果</button></div><ol class="result-list">${entries.map((entry, index) => {
-        const replace = tool === "quick" ? `<button type="button" data-replace-result="${index}">换一组</button>` : "";
-        return `<li data-result-entry><span>${entry.text || entry.main.join(" ")}</span><span class="result-entry-actions"><button type="button" data-copy-result="${index}">复制</button><button type="button" data-add-result="${index}">加入</button>${replace}</span></li>`;
-      }).join("")}</ol>`;
+    if (trimmed) {
+      body.append(textElement("p", "tool-warning", `共 ${payload.ticket_count} 注，数量较多，未展开全部号码。${(payload.warnings || []).join(" ")}`));
+    } else if (entries.length) {
+      body.append(resultActions(tool), resultList(entries, tool));
+    } else {
+      body.append(textElement("p", "tool-empty", "本次操作没有返回号码，请调整条件后重试。"));
     }
-    else body.innerHTML = "<p class=\"tool-empty\">本次操作没有返回号码，请调整条件后重试。</p>";
     if (tool === "reduce") body.insertAdjacentHTML("beforeend", reductionMetadataMarkup(payload));
     panel.querySelector("#costSummary").before(body);
     panel.querySelector("#costSummary").textContent = `预计金额：${payload.total_cost ?? 0} 元，共 ${payload.ticket_count ?? 0} 注`;

@@ -153,6 +153,28 @@ def test_create_plan_returns_429_before_writing_when_rate_limited(repo, monkeypa
     assert repo.list_plans("client-a") == []
 
 
+def test_patch_and_carry_forward_return_429_before_writing_when_rate_limited(repo, monkeypatch):
+    plan = _create_plan()
+    monkeypatch.setattr(repo, "consume_write_limit", lambda **kwargs: False)
+
+    patched = client.patch(
+        f"/api/plans/{plan['id']}",
+        headers=CLIENT_A,
+        json={"title": "changed title"},
+    )
+    carried = client.post(f"/api/plans/{plan['id']}/carry-forward", headers=CLIENT_A)
+    listed = client.get("/api/plans", headers=CLIENT_A).json()["plans"]
+
+    assert patched.status_code == 429
+    assert carried.status_code == 429
+    assert patched.json() == {"detail": "write rate limit exceeded"}
+    assert carried.json() == {"detail": "write rate limit exceeded"}
+    assert patched.headers["Retry-After"]
+    assert carried.headers["Retry-After"]
+    assert [item["id"] for item in listed] == [plan["id"]]
+    assert listed[0]["title"] == "steady plan"
+
+
 def test_plan_routes_map_domain_value_errors_to_generic_422_without_leak():
     class BrokenRepo:
         def list_plans(self, client_id):

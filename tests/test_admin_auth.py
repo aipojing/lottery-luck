@@ -130,6 +130,36 @@ def test_admin_malformed_json_is_unauthorized_before_body_validation(
     assert response.headers["WWW-Authenticate"] == "LotteryAdmin"
 
 
+def test_admin_wrong_token_locks_after_the_failure_limit(monkeypatch):
+    monkeypatch.setenv("LOTTERY_LUCK_ADMIN_TOKEN", ADMIN_TOKEN)
+    monkeypatch.setattr("lottery_luck.admin_auth.ADMIN_FAILURE_LIMIT", 2)
+    wrong = {
+        "X-Lottery-Admin-Token": "wrong-token",
+        "X-Forwarded-For": "203.0.113.44",
+    }
+    first = client.get("/api/admin/settings", headers=wrong)
+    second = client.get("/api/admin/settings", headers=wrong)
+    third = client.get("/api/admin/settings", headers=wrong)
+    accepted = client.get(
+        "/api/admin/settings",
+        headers={
+            "X-Lottery-Admin-Token": ADMIN_TOKEN,
+            "X-Forwarded-For": "203.0.113.44",
+        },
+    )
+
+    assert first.status_code == 401
+    assert second.status_code == 401
+    assert first.json() == {"detail": "admin authorization required"}
+    assert second.json() == {"detail": "admin authorization required"}
+    assert first.headers["WWW-Authenticate"] == "LotteryAdmin"
+    assert second.headers["WWW-Authenticate"] == "LotteryAdmin"
+    assert third.status_code == 429
+    assert third.json() == {"detail": "write rate limit exceeded"}
+    assert third.headers["Retry-After"]
+    assert accepted.status_code == 200
+
+
 def test_admin_malformed_json_with_correct_token_reaches_body_validation(monkeypatch):
     monkeypatch.setenv("LOTTERY_LUCK_ADMIN_TOKEN", ADMIN_TOKEN)
 
