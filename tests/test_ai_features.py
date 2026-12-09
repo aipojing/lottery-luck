@@ -119,7 +119,23 @@ def test_validate_payload_rejects_promissory_explanation(phrase):
         _valid_payload(explanation=f"娱乐参考，但这个组合{phrase}。")
     )
 
-    assert feature.enabled is False
+    assert feature.enabled is True
+    assert feature.explanation == "本次说明已改为中性参考。"
+    assert phrase not in feature.explanation
+    assert feature.element_bias["metal"] == pytest.approx(0.35)
+
+
+def test_validate_payload_keeps_the_safe_sentence_and_the_bias():
+    feature = validate_ai_payload(
+        _valid_payload(explanation="五行偏金。这个组合必中。建议 04。")
+    )
+
+    assert feature.enabled is True
+    assert feature.explanation == "五行偏金。"
+    assert "必中" not in feature.explanation
+    assert "04" not in feature.explanation
+    assert feature.element_bias["metal"] == pytest.approx(0.35)
+    assert feature.digit_bias["7"] == pytest.approx(0.18)
 
 
 def test_validate_payload_rejects_blank_explanation():
@@ -140,7 +156,16 @@ def test_validate_payload_requires_lucky_themes():
 def test_validate_payload_rejects_promissory_lucky_themes():
     feature = validate_ai_payload(_valid_payload(lucky_themes=["金气", "稳赚"]))
 
-    assert feature.enabled is False
+    assert feature.enabled is True
+    assert feature.lucky_themes == ["金气"]
+
+
+def test_validate_payload_uses_a_neutral_theme_when_every_theme_is_forbidden():
+    feature = validate_ai_payload(_valid_payload(lucky_themes=["稳赚", "必中"]))
+
+    assert feature.enabled is True
+    assert feature.lucky_themes == ["平稳"]
+    assert feature.element_bias["metal"] == pytest.approx(0.35)
 
 
 @pytest.mark.parametrize("themes", [None, [], [" ", "\t"]])
@@ -154,20 +179,24 @@ def test_validate_payload_rejects_empty_lucky_themes(themes):
 def test_validate_payload_rejects_normalized_promissory_text(phrase):
     feature = validate_ai_payload(_valid_payload(explanation=f"娱乐参考 {phrase}"))
 
-    assert feature.enabled is False
+    assert feature.enabled is True
+    assert feature.explanation == "本次说明已改为中性参考。"
+    assert phrase.casefold() not in feature.explanation.casefold()
 
 
 @pytest.mark.parametrize("explanation", ["建议 04 16 29", "推薦號碼８", "number 8"])
 def test_validate_payload_rejects_specific_numbers_in_explanation(explanation):
     feature = validate_ai_payload(_valid_payload(explanation=explanation))
 
-    assert feature.enabled is False
+    assert feature.enabled is True
+    assert feature.explanation == "本次说明已改为中性参考。"
 
 
 def test_validate_payload_rejects_specific_numbers_in_lucky_themes():
     feature = validate_ai_payload(_valid_payload(lucky_themes=["金气", "推薦號碼８"]))
 
-    assert feature.enabled is False
+    assert feature.enabled is True
+    assert feature.lucky_themes == ["金气"]
 
 
 @pytest.mark.parametrize(
@@ -443,6 +472,26 @@ def test_deepseek_provider_invalid_json_falls_back_to_neutral(monkeypatch):
 
     assert feature.enabled is False
     assert "DeepSeek 响应解析失败" in feature.explanation
+
+
+def test_strict_provider_sanitizes_a_promissory_sentence_without_failing(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    payload = _valid_payload(explanation="五行偏金。这个组合必中。")
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": json.dumps(payload)}}]},
+            )
+        )
+    )
+
+    feature = DeepSeekFlashProvider(client=client, strict_errors=True).extract({"game": "ssq"})
+
+    assert feature.enabled is True
+    assert feature.explanation == "五行偏金。"
+    assert "必中" not in feature.explanation
+    assert feature.element_bias["metal"] == pytest.approx(0.35)
 
 
 def test_strict_deepseek_provider_rejects_invalid_response(monkeypatch):

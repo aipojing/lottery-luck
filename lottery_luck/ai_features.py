@@ -43,6 +43,9 @@ _PREDICTION_WORDS = (
     "推薦",
 )
 _NORMALIZATION_TOLERANCE = 1e-6
+_NEUTRAL_EXPLANATION = "本次说明已改为中性参考。"
+_NEUTRAL_THEME = "平稳"
+_SENTENCE_SPLIT = re.compile(r"[。！？.!?;\n]+")
 
 
 class AiProviderError(RuntimeError):
@@ -133,9 +136,9 @@ def validate_ai_payload(payload: Any) -> AiFeature:
     if not isinstance(explanation, str):
         return neutral_ai_feature()
 
-    cleaned_explanation = explanation.strip()
-    if not cleaned_explanation or _contains_forbidden_text(cleaned_explanation):
+    if not explanation.strip():
         return neutral_ai_feature()
+    cleaned_explanation = _clean_explanation(explanation)
 
     element_bias = _validated_distribution(payload["element_bias"], ELEMENTS)
     digit_bias = _validated_distribution(payload["digit_bias"], _DIGITS)
@@ -149,14 +152,12 @@ def validate_ai_payload(payload: Any) -> AiFeature:
     lucky_themes = _validated_themes(payload["lucky_themes"])
     if lucky_themes is None:
         return neutral_ai_feature()
-    if any(_contains_forbidden_text(theme) for theme in lucky_themes):
-        return neutral_ai_feature()
 
     return AiFeature(
         enabled=True,
         element_bias=element_bias,
         digit_bias=digit_bias,
-        lucky_themes=lucky_themes,
+        lucky_themes=_clean_themes(lucky_themes),
         explanation=cleaned_explanation,
         confidence=min(confidence, 0.85),
     )
@@ -308,23 +309,39 @@ def _validated_themes(value: Any) -> list[str] | None:
             themes.append(cleaned)
     if not themes:
         return None
-    return themes[:8]
+    return themes
 
 
 def _is_neutral_distribution(values: Mapping[str, float], expected: float) -> bool:
     return all(abs(value - expected) <= _NORMALIZATION_TOLERANCE for value in values.values())
 
 
-def _contains_forbidden_text(text: str) -> bool:
-    normalized = unicodedata.normalize("NFKC", text).casefold()
+def _clean_explanation(text: str) -> str:
+    kept: list[str] = []
+    cursor = 0
+    for match in _SENTENCE_SPLIT.finditer(text):
+        if _keep_sentence(text[cursor:match.start()]):
+            kept.append(text[cursor:match.end()])
+        cursor = match.end()
+    if _keep_sentence(text[cursor:]):
+        kept.append(text[cursor:])
+    return "".join(kept).strip() or _NEUTRAL_EXPLANATION
+
+
+def _clean_themes(themes: list[str]) -> list[str]:
+    kept = [theme for theme in themes if not _sentence_is_forbidden(theme)]
+    return (kept or [_NEUTRAL_THEME])[:8]
+
+
+def _keep_sentence(sentence: str) -> bool:
+    return bool(sentence.strip()) and not _sentence_is_forbidden(sentence)
+
+
+def _sentence_is_forbidden(sentence: str) -> bool:
+    normalized = unicodedata.normalize("NFKC", sentence).casefold()
     if any(phrase in normalized for phrase in _PROMISSORY_PHRASES):
         return True
     if any(word in normalized for word in _PROMISSORY_WORDS):
         return True
-
-    for sentence in re.split(r"[。！？.!?;\n]+", normalized):
-        if any(word in sentence for word in _PREDICTION_WORDS) and re.search(
-            r"\d", sentence
-        ):
-            return True
-    return False
+    has_prediction_word = any(word in normalized for word in _PREDICTION_WORDS)
+    return has_prediction_word and re.search(r"\d", normalized) is not None
