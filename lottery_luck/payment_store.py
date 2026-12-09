@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -37,6 +38,22 @@ CREATE INDEX IF NOT EXISTS idx_payment_orders_client_status
 ON payment_orders (client_id, status, paid_at)
 """
 
+CREATE_PREDICTION_RESULTS_SQL = """
+CREATE TABLE IF NOT EXISTS prediction_results (
+  order_no TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)
+"""
+
+CREATE_PREDICTION_RESULTS_CLIENT_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_prediction_results_client_created
+ON prediction_results (client_id, created_at)
+"""
+
+MAX_PREDICTION_RESULT_CHARS = 200_000
+
 ORDER_COLUMNS = (
     "order_no, client_id, amount_cents, status, alipay_trade_no, "
     "created_at, paid_at, used_at, checked_at"
@@ -50,6 +67,8 @@ def ensure_payment_orders_table(connection: Any) -> None:
     with _SCHEMA_LOCK:
         connection.execute(CREATE_PAYMENT_ORDERS_SQL)
         connection.execute(CREATE_PAYMENT_ORDERS_CLIENT_INDEX_SQL)
+        connection.execute(CREATE_PREDICTION_RESULTS_SQL)
+        connection.execute(CREATE_PREDICTION_RESULTS_CLIENT_INDEX_SQL)
         connection.commit()
 
 
@@ -237,3 +256,93 @@ def release_used_order(connection: Any, order_no: str, *, now: datetime | None =
         return int(cursor.rowcount)
 
     return _with_table(connection, operation) == 1
+
+
+def save_prediction_result(
+    connection: Any,
+    *,
+    order_no: str,
+    client_id: str,
+    payload: dict[str, Any],
+    now: datetime | None = None,
+) -> bool:
+    """把一次成功起盘的结果按订单号记下。同一订单重复写入且归属一致时视为已保存。"""
+    encoded = _prediction_payload_json(payload)
+    if encoded is None:
+        return False
+    stamp = _iso(now)
+
+    def operation() -> bool:
+        try:
+            connection.execute(
+                """
+                INSERT INTO prediction_results (order_no, client_id, payload_json, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (order_no, client_id, encoded, stamp),
+            )
+            connection.commit()
+            return True
+        except sqlite3.IntegrityError:
+            if getattr(connection, "in_transaction", False):
+                connection.rollback()
+        existing = find_prediction_result(connection, order_no)
+        return existing is not None and existing["client_id"] == client_id
+
+    return _with_table(connection, operation)
+
+
+def find_prediction_result(connection: Any, order_no: str) -> dict[str, Any] | None:
+    def operation() -> Any:
+        return connection.execute(
+            """
+            SELECT order_no, client_id, payload_json, created_at
+            FROM prediction_results WHERE order_no = ?
+            """,
+            (order_no,),
+        ).fetchone()
+
+    return _result_from_row(_with_table(connection, operation))
+
+
+def latest_prediction_order_no(connection: Any, client_id: str) -> str | None:
+    def operation() -> Any:
+        return connection.execute(
+            """
+            SELECT order_no FROM prediction_results
+            WHERE client_id = ?
+            ORDER BY created_at DESC, order_no DESC
+            LIMIT 1
+            """,
+            (client_id,),
+        ).fetchone()
+
+    row = _with_table(connection, operation)
+    return str(row[0]) if row is not None else None
+
+
+def _prediction_payload_json(payload: dict[str, Any]) -> str | None:
+    try:
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return None
+    if len(encoded) > MAX_PREDICTION_RESULT_CHARS:
+        return None
+    return encoded
+
+
+def _result_from_row(row: Any) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    try:
+        payload = json.loads(row[2])
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return {
+        "order_no": row[0],
+        "client_id": row[1],
+        "payload": payload,
+        "created_at": row[3],
+    }

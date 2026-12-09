@@ -38,11 +38,14 @@ class PaymentApi:
         self.status_payload = status_payload or STATUS_UNPAID
         self.order_polls = 0
         self.created_orders = 0
+        self.result_reads = 0
+        self.result_payload = None
         self.predict_bodies: list[dict] = []
         self.predict_status = 200
         page.route(f"{base_url}/api/payments/status", self._status)
         page.route(f"{base_url}/api/payments/orders", self._create)
         page.route(f"{base_url}/api/payments/orders/*", self._order)
+        page.route(f"{base_url}/api/payments/orders/*/result", self._result)
         page.route(f"{base_url}/api/predict", self._predict)
 
     def _status(self, route):
@@ -58,6 +61,13 @@ class PaymentApi:
         )
         order = {"order_no": ORDER_NO, "status": "pending", "amount_cents": 100, "amount_yuan": "1.00"}
         _json(route, {"order": order, "pay_url": pay_url}, status=201)
+
+    def _result(self, route):
+        self.result_reads += 1
+        if self.result_payload is None:
+            _json(route, {"detail": "order not found"}, status=404)
+            return
+        _json(route, {"order_no": ORDER_NO, "prediction": self.result_payload})
 
     def _order(self, route):
         self.order_polls += 1
@@ -239,6 +249,50 @@ def test_blocked_storage_gives_each_page_load_its_own_client_id(live_server_url,
     assert first["page"] == first["product"]
     assert second["page"] == second["product"]
     assert first["page"] != second["page"]
+
+
+def test_history_storage_failure_keeps_the_rendered_result(live_server_url, browser_page):
+    browser_page.add_init_script(
+        """
+        (() => {
+          const storage = window.localStorage;
+          const original = storage.setItem.bind(storage);
+          storage.setItem = (key, value) => {
+            if (key === "lotteryLuck.fortuneHistory.v1") throw new Error("quota");
+            return original(key, value);
+          };
+        })();
+        """
+    )
+    credited = {**STATUS_UNPAID, "available_credits": 1}
+    PaymentApi(browser_page, live_server_url, status_payload=credited)
+    _open_home(browser_page, live_server_url)
+    _fill_required_form(browser_page)
+
+    browser_page.locator("#submitButton").click()
+    _wait_for_landed_prediction(browser_page)
+
+    assert browser_page.locator("#predictionResults").is_visible()
+    assert "起盘失败" not in browser_page.locator("#generateFeedback").inner_text()
+
+
+def test_reload_shows_stored_result_without_a_new_prediction(live_server_url, browser_page):
+    result = _prediction_payload("ssq", [3, 8, 13, 18, 23, 28], [6])
+    result["payment_order_no"] = ORDER_NO
+    status = {**STATUS_UNPAID, "available_credits": 0, "recoverable_order_no": ORDER_NO}
+    api = PaymentApi(browser_page, live_server_url, status_payload=status)
+    api.result_payload = result
+    _open_home(browser_page, live_server_url)
+
+    browser_page.wait_for_function(
+        "() => document.querySelector('#generateFeedback').textContent.includes('已找回')"
+    )
+
+    assert "03" in browser_page.locator("#fortuneNumber").inner_text()
+    assert browser_page.locator("#predictionResults").is_visible()
+    assert api.predict_bodies == []
+    assert api.created_orders == 0
+    assert api.result_reads == 1
 
 
 def test_cancel_keeps_form_and_does_not_create_order(live_server_url, browser_page):

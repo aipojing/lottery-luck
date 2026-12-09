@@ -305,6 +305,18 @@ def claim_predict_credit(repo: Any, raw_client_id: str | None) -> str | None:
     return order_no
 
 
+def attach_paid_result(repo: Any, order_no: str | None, payload: dict[str, Any]) -> dict[str, Any]:
+    """成功起盘后按订单号落库。写不进去就抛错，让调用方退回次数。"""
+    if not order_no:
+        return payload
+    order = repo.get_payment_order(order_no) or {}
+    client_id = str(order.get("client_id") or "")
+    enriched = {**payload, "payment_order_no": order_no}
+    if not client_id or not repo.save_prediction_result(order_no, client_id, enriched):
+        raise RuntimeError("prediction result was not stored")
+    return enriched
+
+
 def release_predict_credit(repo: Any, order_no: str | None) -> None:
     """起盘失败时退回资格。退回失败只记日志，不掩盖原本的错误。"""
     if not order_no:

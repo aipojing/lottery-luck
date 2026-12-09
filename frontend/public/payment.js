@@ -85,6 +85,7 @@
       enabled,
       priceYuan,
       availableCredits: Number.isInteger(credits) && credits > 0 ? credits : 0,
+      recoverableOrderNo: isOrderNo(payload?.recoverable_order_no) ? payload.recoverable_order_no : "",
     });
   }
 

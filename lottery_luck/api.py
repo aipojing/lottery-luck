@@ -835,7 +835,7 @@ def predict(
             payload["quota"] = quota_result["quota"]
         elif use_quota and client_id:
             payload["quota"] = repo.quota_status(client_id)
-        return payload
+        return payments.attach_paid_result(repo, paid_order_no, payload)
     except (AiAuthenticationError, AiProviderResponseError, AiServiceUnavailableError) as exc:
         refund_consumed_quota()
         raise _ai_http_exception(exc) from exc

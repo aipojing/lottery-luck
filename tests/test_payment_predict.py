@@ -113,6 +113,48 @@ def test_credit_of_another_client_is_not_usable(paying, repo):
     assert _status(repo, "LLothers000000000000000001") == "paid"
 
 
+def test_successful_prediction_is_stored_and_readable_by_its_client(paying, repo):
+    order_no = "LLstore000000000000000001"
+    _paid_order(repo, order_no)
+
+    response = _predict(paying)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["payment_order_no"] == order_no
+    assert _status(repo, order_no) == "used"
+    fetched = paying.get(
+        f"/api/payments/orders/{order_no}/result",
+        headers={"X-Lottery-Client-Id": CLIENT},
+    )
+    assert fetched.status_code == 200
+    assert fetched.json()["prediction"]["numbers"] == body["numbers"]
+    other = paying.get(
+        f"/api/payments/orders/{order_no}/result",
+        headers={"X-Lottery-Client-Id": "client-other-0002"},
+    )
+    assert other.status_code == 404
+    status = paying.get("/api/payments/status", headers={"X-Lottery-Client-Id": CLIENT})
+    assert status.json()["recoverable_order_no"] == order_no
+
+
+def test_unstored_prediction_returns_the_credit(paying, repo, monkeypatch):
+    order_no = "LLnostore0000000000000001"
+    _paid_order(repo, order_no)
+    monkeypatch.setattr(repo, "save_prediction_result", lambda *args, **kwargs: False)
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.post("/api/predict", json=PREDICT_BODY, headers={"X-Lottery-Client-Id": CLIENT})
+
+    assert response.status_code == 500
+    assert _status(repo, order_no) == "paid"
+    missing = paying.get(
+        f"/api/payments/orders/{order_no}/result",
+        headers={"X-Lottery-Client-Id": CLIENT},
+    )
+    assert missing.status_code == 404
+
+
 def test_used_order_cannot_be_used_twice(paying, repo):
     _paid_order(repo, "LLonce0000000000000000001")
     assert _predict(paying).status_code == 200

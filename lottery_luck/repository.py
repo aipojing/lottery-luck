@@ -381,6 +381,30 @@ class LotteryRepository:
         with self._connect() as connection:
             return payment_store.release_used_order(connection, order_no, now=now)
 
+    def save_prediction_result(
+        self,
+        order_no: str,
+        client_id: str,
+        payload: dict[str, Any],
+        now: datetime | None = None,
+    ) -> bool:
+        with self._connect() as connection:
+            return payment_store.save_prediction_result(
+                connection,
+                order_no=order_no,
+                client_id=client_id,
+                payload=payload,
+                now=now,
+            )
+
+    def get_prediction_result(self, order_no: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            return payment_store.find_prediction_result(connection, order_no)
+
+    def latest_prediction_order_no(self, client_id: str) -> str | None:
+        with self._connect() as connection:
+            return payment_store.latest_prediction_order_no(connection, client_id)
+
     def create_plan(self, client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self._connect() as connection:
             return plan_store.create_plan(connection, client_id, payload)

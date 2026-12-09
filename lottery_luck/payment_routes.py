@@ -96,6 +96,7 @@ def payment_status(repo: Repo, response: Response, x_lottery_client_id: ClientId
         "price_cents": price_cents,
         "price_yuan": alipay.yuan_from_cents(price_cents),
         "available_credits": repo.available_prediction_credits(client_id) if client_id else 0,
+        "recoverable_order_no": repo.latest_prediction_order_no(client_id) if client_id else None,
     }
 
 
@@ -145,6 +146,28 @@ def get_payment_order(
         "order": payments.public_order(fresh),
         "available_credits": repo.available_prediction_credits(client_id),
     }
+
+
+@router.get(
+    "/api/payments/orders/{order_no}/result",
+    dependencies=[Depends(require_payment_enabled)],
+)
+def get_prediction_result(
+    order_no: str,
+    repo: Repo,
+    response: Response,
+    x_lottery_client_id: ClientIdHeader = None,
+) -> dict[str, Any]:
+    """按订单号取回已落库的起盘结果。他人订单与没有结果的订单都是 404。"""
+    response.headers["Cache-Control"] = NO_STORE
+    client_id = _require_client_id(x_lottery_client_id)
+    order = _owned_order(repo, order_no, client_id)
+    if order["status"] != "used":
+        raise HTTPException(status_code=404, detail="order not found")
+    stored = repo.get_prediction_result(order_no)
+    if stored is None or stored["client_id"] != client_id:
+        raise HTTPException(status_code=404, detail="order not found")
+    return {"order_no": order_no, "prediction": stored["payload"]}
 
 
 def _owned_order(repo: LotteryRepository, order_no: str, client_id: str) -> dict[str, Any]:

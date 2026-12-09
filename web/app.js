@@ -473,6 +473,39 @@ function clientId() {
 // 价格与是否收费都以 /api/payments/status 为准；回跳地址上的参数不代表已付款，
 // 只认服务端（验签后的异步通知或主动查单）给出的订单状态。
 
+async function recoverPaidPrediction() {
+  if (state.predictionAbortController || !window.PaidResult) return;
+  const orderNo = state.payment.status?.recoverableOrderNo || "";
+  let payload = null;
+  try {
+    payload = await window.PaidResult.recoverIfMissing({
+      orderNo,
+      records: readFortuneHistory(),
+      fetchResult: async (id) => {
+        const body = await fetchJson(
+          `/api/payments/orders/${encodeURIComponent(id)}/result`,
+          { cache: "no-store" },
+        );
+        return body?.prediction;
+      },
+    });
+  } catch (error) {
+    setGenerateFeedback("有一次已支付的起盘结果暂时取不回，请稍后刷新。", true);
+    return;
+  }
+  const normalized = normalizePredictionPayload(payload);
+  if (!normalized?.numbers) return;
+  try {
+    renderPrediction(normalized);
+  } catch (error) {
+    if (els.predictionResults) els.predictionResults.hidden = false;
+  }
+  window.PaidResult.runAfterRender([
+    () => saveFortuneHistory(normalized, normalized, { gameKey: normalized.game_key }),
+  ]);
+  setGenerateFeedback("已找回上次已支付的起盘结果。");
+}
+
 async function loadPaymentStatus() {
   try {
     const payload = await fetchJson("/api/payments/status", { cache: "no-store" });
@@ -2385,6 +2418,7 @@ function saveFortuneHistory(payload, request, context = {}) {
     daily_fortune_sign: payload.daily_fortune_sign || null,
     ritual_steps: payload.ritual_steps || [],
     avoid_reasons: payload.avoid_reasons || [],
+    payment_order_no: payload.payment_order_no || "",
     storage_state: "local",
     review: { status: "pending", summary: "等待开奖数据更新后复盘。" },
   };
@@ -2701,12 +2735,14 @@ async function predict({ userInitiated = false } = {}) {
       activatePlanDraft(payload, requestContext);
     }
     if (userInitiated) {
-      trackPredictionCompleted(payload, requestContext);
+      window.PaidResult?.runAfterRender([
+        () => trackPredictionCompleted(payload, requestContext),
+        () => saveFortuneHistory(payload, requestPayload, requestContext),
+        () => saveRecentProfile(requestPayload),
+      ]);
     }
     if (!state.demoMode) setStatus("娱乐推荐");
     if (userInitiated) {
-      const record = saveFortuneHistory(payload, requestPayload, requestContext);
-      saveRecentProfile(requestPayload);
       if (!isLatestRequest()) return;
       setGenerateFeedback(`第 ${runCount} 次${payload.mode_profile?.label || currentModeLabel(requestContext.modeKey)}已落盘，已保存到本机 · ${currentTimeLabel()}`);
       flashResultPanels(true);
@@ -2816,9 +2852,12 @@ if (hasAnalysisWorkbench()) renderAnalysisWindowTabs();
 window.FortuneMotion?.enter();
 window.FortuneMotion?.reveal();
 
-loadPaymentStatus();
-loadGames().then(() => {
+const paymentStatusReady = loadPaymentStatus();
+loadGames().then(async () => {
   renderIdlePrediction();
   reviewFortuneHistory();
+  const returning = Boolean(window.LotteryPayment?.orderNoFromSearch(window.location.search));
   resumePaymentReturn();
+  await paymentStatusReady;
+  if (!returning) recoverPaidPrediction();
 });

@@ -121,6 +121,7 @@ def test_status_reports_price_and_credits(client):
         "price_cents": 100,
         "price_yuan": "1.00",
         "available_credits": 0,
+        "recoverable_order_no": None,
     }
     assert response.headers["cache-control"] == "no-store"
 
