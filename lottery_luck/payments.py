@@ -171,11 +171,26 @@ def recover_order(
 
 
 def public_order(order: Mapping[str, Any]) -> dict[str, Any]:
+    status = str(order.get("status") or "")
+    if order.get("refunded_at"):
+        status = "refunded"
+    elif status == STATUS_PENDING and order.get("closed_at"):
+        status = "closed"
     return {
         "order_no": order["order_no"],
-        "status": order["status"],
+        "status": status,
         "amount_cents": int(order["amount_cents"]),
         "amount_yuan": alipay.yuan_from_cents(int(order["amount_cents"])),
+    }
+
+
+def admin_order(order: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        **public_order(order),
+        "created_at": order.get("created_at"),
+        "paid_at": order.get("paid_at"),
+        "alipay_trade_no": order.get("alipay_trade_no"),
+        "client_id": order.get("client_id"),
     }
 
 
@@ -226,12 +241,16 @@ def refresh_pending_order(
     order: Mapping[str, Any],
     now: datetime,
 ) -> tuple[dict[str, Any], str]:
-    """查一笔订单。第二个值是 paid、used、unpaid 或 unknown。
+    """查一笔订单。第二个值是 paid、used、unpaid、refunded 或 unknown。
 
     只有支付宝明确说交易不存在或已关闭，才是 unpaid，这时才可以新建订单。
     查单失败、还没到复查间隔、买家仍在付款，都是 unknown。
     """
     status = str(order.get("status") or "")
+    if order.get("refunded_at"):
+        return dict(order), "refunded"
+    if status == STATUS_PENDING and order.get("closed_at"):
+        return dict(order), "unpaid"
     if status in {STATUS_PAID, STATUS_USED}:
         return dict(order), status
     if status != STATUS_PENDING or not _query_due(order, now):
@@ -321,10 +340,23 @@ def handle_notification(
     if order is None:
         LOGGER.error("alipay notification for unknown order order_no=%s", record.out_trade_no)
         return False
+    if record.trade_status == "TRADE_CLOSED":
+        _close_or_refund(repo, order, now)
+        return True
     if not record.is_paid:
-        # WAIT_BUYER_PAY、TRADE_CLOSED 等：确认收到，不做任何变更。
+        # WAIT_BUYER_PAY 等尚未付款的通知：确认收到，不入账。
         return True
     return settle_trade(repo, order, record, now)
+
+
+def _close_or_refund(repo: Any, order: Mapping[str, Any], now: datetime) -> None:
+    status = str(order.get("status") or "")
+    order_no = str(order["order_no"])
+    if status in {STATUS_PAID, STATUS_USED}:
+        repo.mark_payment_order_refunded(order_no, now=now)
+        return
+    if status == STATUS_PENDING:
+        repo.mark_payment_order_closed(order_no, now=now)
 
 
 # ---------------------------------------------------------------- 起盘资格
@@ -354,6 +386,69 @@ def attach_paid_result(repo: Any, order_no: str | None, payload: dict[str, Any])
     if not client_id or not repo.save_prediction_result(order_no, client_id, enriched):
         raise RuntimeError("prediction result was not stored")
     return enriched
+
+
+RECONCILE_MIN_AGE = timedelta(minutes=15)
+RECONCILE_BATCH = 40
+
+
+def reconcile_pending_orders(
+    repo: Any,
+    settings: PaymentSettings,
+    transport: GatewayTransport,
+    now: datetime,
+) -> dict[str, int]:
+    """通知没到时，主动向支付宝核对超时仍待付的订单。已付入账，关闭或超时则标记关闭。"""
+    cutoff = (now - RECONCILE_MIN_AGE).astimezone(timezone.utc).isoformat(timespec="seconds")
+    orders = repo.list_stale_pending_orders(cutoff, limit=RECONCILE_BATCH)
+    settled = closed = skipped = 0
+    for order in orders:
+        outcome = _reconcile_one(repo, settings, transport, order, now)
+        if outcome == "paid":
+            settled += 1
+        elif outcome == "closed":
+            closed += 1
+        else:
+            skipped += 1
+    return {"checked": len(orders), "settled": settled, "closed": closed, "skipped": skipped}
+
+
+def _reconcile_one(
+    repo: Any,
+    settings: PaymentSettings,
+    transport: GatewayTransport,
+    order: Mapping[str, Any],
+    now: datetime,
+) -> str:
+    try:
+        created = datetime.fromisoformat(str(order.get("created_at") or ""))
+    except ValueError:
+        return "skipped"
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    aged_out = now - created >= ORDER_TTL
+    try:
+        record = alipay.query_trade(settings.alipay, transport, order["order_no"], now=now)
+    except alipay.AlipayTradeNotFound:
+        return _close_if_aged(repo, order, now, aged_out)
+    except alipay.AlipayGatewayError as exc:
+        LOGGER.warning("reconcile query failed order_no=%s reason=%s", order["order_no"], exc)
+        return "skipped"
+    if record.is_paid:
+        settle_trade(repo, order, record, now)
+        current = repo.get_payment_order(order["order_no"]) or {}
+        return "paid" if current.get("status") in {STATUS_PAID, STATUS_USED} else "skipped"
+    if record.trade_status == "TRADE_CLOSED" or aged_out:
+        repo.mark_payment_order_closed(str(order["order_no"]), now=now)
+        return "closed"
+    return "skipped"
+
+
+def _close_if_aged(repo: Any, order: Mapping[str, Any], now: datetime, aged_out: bool) -> str:
+    if not aged_out:
+        return "skipped"
+    repo.mark_payment_order_closed(str(order["order_no"]), now=now)
+    return "closed"
 
 
 def release_predict_credit(repo: Any, order_no: str | None) -> None:

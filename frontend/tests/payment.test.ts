@@ -217,6 +217,13 @@ describe("pay-per-prediction helpers", () => {
     expect(unknown.mode).toBe("recheck");
     expect(unknown.hint).toContain("无需再次付款");
 
+    const refunded = api.paymentFollowUp({ status: "refunded" });
+    expect(refunded.mode).toBe("confirm");
+    expect(refunded.hint).toContain("已退款");
+    const closed = api.paymentFollowUp({ status: "closed" });
+    expect(closed.mode).toBe("confirm");
+    expect(closed.hint).toContain("已关闭");
+
     const timedOut = api.paymentFollowUp({ status: "pending" });
     const failed = api.paymentFollowUp({ status: "error" });
     expect(timedOut.mode).toBe("recheck");

@@ -422,6 +422,24 @@ class LotteryRepository:
                 now=now,
             )
 
+    def mark_payment_order_refunded(self, order_no: str, now: datetime | None = None) -> bool:
+        with self._connect() as connection:
+            return payment_store.mark_refunded(connection, order_no, now=now)
+
+    def mark_payment_order_closed(self, order_no: str, now: datetime | None = None) -> bool:
+        with self._connect() as connection:
+            return payment_store.mark_closed(connection, order_no, now=now)
+
+    def list_payment_orders(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            return payment_store.list_orders(connection, limit=limit)
+
+    def list_stale_pending_orders(self, created_before: str, limit: int = 40) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            return payment_store.list_stale_pending_orders(
+                connection, created_before=created_before, limit=limit
+            )
+
     def create_plan(self, client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self._connect() as connection:
             return plan_store.create_plan(connection, client_id, payload)

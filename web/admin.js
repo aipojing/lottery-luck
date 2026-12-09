@@ -28,6 +28,7 @@ const els = {
   adminTaskList: document.querySelector("#adminTaskList"),
   healthTable: document.querySelector("#healthTable"),
   crawlLogs: document.querySelector("#crawlLogs"),
+  paymentOrders: document.querySelector("#paymentOrders"),
   refreshButton: document.querySelector("#refreshButton"),
   adminLayout: document.querySelector("#adminLayout"),
 };
@@ -597,7 +598,31 @@ async function loadAdminData(epoch = adminSessionEpoch) {
   }
   await loadHealth(epoch);
   if (!isCurrentToken(epoch, token)) return;
+  await loadPaymentOrders(epoch);
+  if (!isCurrentToken(epoch, token)) return;
   await loadTasks(epoch);
+}
+
+async function loadPaymentOrders(epoch = adminSessionEpoch) {
+  if (!els.paymentOrders || !hasAdminToken()) return;
+  try {
+    const payload = await fetchJson("/api/admin/payments/orders");
+    if (!isCurrentEpoch(epoch)) return;
+    window.AdminPayments?.render(els.paymentOrders, payload.orders || [], settlePaymentOrder);
+  } catch (error) {
+    if (error.status === 401 || !isCurrentEpoch(epoch) || error.name === "AbortError") return;
+    els.paymentOrders.textContent = "支付订单暂时读不出来。";
+  }
+}
+
+async function settlePaymentOrder(orderNo) {
+  try {
+    await fetchJson(`/api/admin/payments/orders/${encodeURIComponent(orderNo)}/settle`, { method: "POST" });
+    await loadPaymentOrders(adminSessionEpoch);
+  } catch (error) {
+    if (error.status === 401) return;
+    setStatus("补单没有成功，请稍后重试。", true);
+  }
 }
 
 async function validateAdminToken(token) {

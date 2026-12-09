@@ -5497,7 +5497,7 @@ def test_admin_correct_token_validates_then_stores_and_unlocks(
         "() => document.querySelector('#dataAdmin').dataset.locked === 'false'"
     )
     deadline = time.time() + 5
-    while len(requests) < 3 and time.time() < deadline:
+    while len(requests) < 4 and time.time() < deadline:
         browser_page.wait_for_timeout(50)
 
     assert browser_page.locator("#adminTokenInput").input_value() == ""
@@ -5510,6 +5510,7 @@ def test_admin_correct_token_validates_then_stores_and_unlocks(
     }
     assert {request["path"] for request in requests[1:]} == {
         "/api/admin/data-health",
+        "/api/admin/payments/orders",
         "/api/admin/tasks",
     }
     assert all(request["token"] == "correct-token" for request in requests)
@@ -5758,6 +5759,9 @@ def test_admin_late_tasks_response_after_lock_does_not_repopulate_dom(
                 body=json.dumps(_admin_health_payload(), ensure_ascii=False),
             )
             return
+        if path == "/api/admin/payments/orders":
+            route.fulfill(status=200, content_type="application/json", body='{"orders":[]}')
+            return
         if path == "/api/admin/tasks":
             delayed_tasks.append(route)
             return
@@ -5770,7 +5774,7 @@ def test_admin_late_tasks_response_after_lock_does_not_repopulate_dom(
     browser_page.wait_for_function(
         "() => document.querySelector('#dataAdmin').dataset.locked === 'false'"
     )
-    _wait_for_request_count(browser_page, requests, 3)
+    _wait_for_request_count(browser_page, requests, 4)
 
     browser_page.locator("#adminLockButton").click()
     delayed_tasks[0].fulfill(
@@ -5798,6 +5802,7 @@ def test_admin_late_tasks_response_after_lock_does_not_repopulate_dom(
     assert requests == [
         "/api/admin/settings",
         "/api/admin/data-health",
+        "/api/admin/payments/orders",
         "/api/admin/tasks",
     ]
 

@@ -104,11 +104,20 @@
         hint: "请回到发起付款的浏览器查看结果。如果已经换了浏览器，可凭订单号找回。",
       };
     }
-    if (status === "pending" && confirmed === "unpaid") {
+    if (status === "refunded") {
       return {
         mode: "confirm",
-        title: "这笔尚未支付",
-        hint: "支付宝确认这笔尚未支付，可以重新发起。",
+        title: "这笔已退款",
+        hint: "这笔订单已退款，不能再用于起盘。如需起盘请点去支付。",
+      };
+    }
+    if (status === "closed" || (status === "pending" && confirmed === "unpaid")) {
+      return {
+        mode: "confirm",
+        title: status === "closed" ? "这笔已关闭" : "这笔尚未支付",
+        hint: status === "closed"
+          ? "这笔订单已关闭，可以重新发起。"
+          : "支付宝确认这笔尚未支付，可以重新发起。",
       };
     }
     return {
@@ -160,7 +169,9 @@
       try {
         const payload = await fetchOrder();
         const status = payload?.order?.status;
-        if (status === "paid" || status === "used") return { status, payload };
+        if (status === "paid" || status === "used" || status === "refunded" || status === "closed") {
+          return { status, payload };
+        }
         lastError = null;
       } catch (error) {
         if (error?.status === 404) return { status: "missing", error };

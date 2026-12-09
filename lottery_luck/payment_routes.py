@@ -12,7 +12,9 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 
 from . import alipay, payments
+from .admin_auth import require_admin
 from .alipay import GatewayTransport, HttpxGatewayTransport
+from .cron_auth import cron_authorized
 from .plan_routes import get_repository
 from .repository import LotteryRepository
 from .write_limits import WriteRateLimitExceeded, enforce_request_write_limits
@@ -229,10 +231,7 @@ def _owned_order(repo: LotteryRepository, order_no: str, client_id: str) -> dict
     return order
 
 
-@router.post(
-    "/api/payments/alipay/notify",
-    dependencies=[Depends(require_payment_enabled)],
-)
+@router.post("/api/payments/alipay/notify")
 async def alipay_notify(request: Request, repo: Repo) -> PlainTextResponse:
     """支付宝异步通知：只有应答体恰好是纯文本 success 才会停止重试。"""
     params = _notification_params(await request.body())
@@ -249,6 +248,65 @@ async def alipay_notify(request: Request, repo: Repo) -> PlainTextResponse:
     if accepted:
         return PlainTextResponse("success")
     return PlainTextResponse("fail", status_code=400)
+
+
+@router.get("/api/cron/reconcile-payments")
+def reconcile_payments(
+    repo: Repo,
+    transport: Annotated[GatewayTransport, Depends(get_alipay_transport)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> dict[str, Any]:
+    """通知丢失后的对账。收费开关关闭时只要支付宝配置还在，就继续入账或关闭。"""
+    if not cron_authorized(authorization):
+        raise HTTPException(status_code=401, detail="cron authorization required")
+    try:
+        settings = payments.load_payment_settings()
+    except payments.PaymentConfigError as exc:
+        LOGGER.error("payment configuration invalid: %s", exc)
+        return {"ok": False, "reason": "payment is not configured"}
+    summary = payments.reconcile_pending_orders(repo, settings, transport, payments.utc_now())
+    return {"ok": True, **summary}
+
+
+@router.get("/api/admin/payments/orders", dependencies=[Depends(require_admin)])
+def list_admin_payment_orders(repo: Repo, limit: int = 50) -> dict[str, Any]:
+    orders = repo.list_payment_orders(limit)
+    return {"orders": [payments.admin_order(order) for order in orders]}
+
+
+@router.post(
+    "/api/admin/payments/orders/{order_no}/settle",
+    dependencies=[Depends(require_admin)],
+)
+def settle_admin_payment_order(
+    order_no: str,
+    repo: Repo,
+    transport: Annotated[GatewayTransport, Depends(get_alipay_transport)],
+) -> dict[str, Any]:
+    """手动补单：只接受支付宝查单确认已支付的结果，不能凭空把订单改成已付。"""
+    if not alipay.ORDER_NO_PATTERN.fullmatch(order_no or ""):
+        raise HTTPException(status_code=404, detail="order not found")
+    order = repo.get_payment_order(order_no)
+    if order is None:
+        raise HTTPException(status_code=404, detail="order not found")
+    if order.get("refunded_at"):
+        raise HTTPException(status_code=409, detail="order refunded")
+    if order.get("status") in {"paid", "used"}:
+        return {"order": payments.admin_order(order)}
+    try:
+        settings = _settings()
+        record = alipay.query_trade(settings.alipay, transport, order_no, now=payments.utc_now())
+    except payments.PaymentConfigError as exc:
+        raise payment_unavailable(exc) from exc
+    except alipay.AlipayTradeNotFound as exc:
+        raise HTTPException(status_code=409, detail="order is not paid") from exc
+    except alipay.AlipayError as exc:
+        LOGGER.warning("admin settle query failed order_no=%s reason=%s", order_no, exc)
+        raise HTTPException(status_code=502, detail="alipay query failed") from exc
+    if not record.is_paid or not payments.settle_trade(repo, order, record, payments.utc_now()):
+        raise HTTPException(status_code=409, detail="order is not paid")
+    fresh = repo.get_payment_order(order_no) or order
+    return {"order": payments.admin_order(fresh)}
 
 
 def _notification_params(body: bytes) -> dict[str, str] | None:

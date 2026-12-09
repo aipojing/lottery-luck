@@ -30,7 +30,9 @@ CREATE TABLE IF NOT EXISTS payment_orders (
   paid_at TEXT,
   used_at TEXT,
   checked_at TEXT,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  closed_at TEXT,
+  refunded_at TEXT
 )
 """
 
@@ -57,7 +59,7 @@ MAX_PREDICTION_RESULT_CHARS = 200_000
 
 ORDER_COLUMNS = (
     "order_no, client_id, amount_cents, status, alipay_trade_no, "
-    "created_at, paid_at, used_at, checked_at"
+    "created_at, paid_at, used_at, checked_at, closed_at, refunded_at"
 )
 
 _SCHEMA_LOCK = threading.Lock()
@@ -70,7 +72,18 @@ def ensure_payment_orders_table(connection: Any) -> None:
         connection.execute(CREATE_PAYMENT_ORDERS_CLIENT_INDEX_SQL)
         connection.execute(CREATE_PREDICTION_RESULTS_SQL)
         connection.execute(CREATE_PREDICTION_RESULTS_CLIENT_INDEX_SQL)
+        _add_payment_column(connection, "closed_at")
+        _add_payment_column(connection, "refunded_at")
         connection.commit()
+
+
+def _add_payment_column(connection: Any, name: str) -> None:
+    """旧库没有关闭、退款时间。列已存在时忽略，避免每次启动报错。"""
+    try:
+        connection.execute(f"ALTER TABLE payment_orders ADD COLUMN {name} TEXT")
+    except Exception as exc:
+        if "duplicate column" not in str(exc).lower():
+            raise
 
 
 def _with_table(connection: Any, operation: Callable[[], T]) -> T:
@@ -154,8 +167,8 @@ def mark_paid(
         cursor = connection.execute(
             """
             UPDATE payment_orders
-            SET status = 'paid', alipay_trade_no = ?, paid_at = ?, updated_at = ?
-            WHERE order_no = ? AND status = 'pending'
+            SET status = 'paid', alipay_trade_no = ?, paid_at = ?, updated_at = ?, closed_at = NULL
+            WHERE order_no = ? AND status = 'pending' AND refunded_at IS NULL
             """,
             (trade_no, stamp, stamp, order_no),
         )
@@ -181,7 +194,7 @@ def record_checked(connection: Any, order_no: str, *, now: datetime | None = Non
 def count_available(connection: Any, client_id: str) -> int:
     def operation() -> Any:
         return connection.execute(
-            "SELECT COUNT(*) FROM payment_orders WHERE client_id = ? AND status = 'paid'",
+            "SELECT COUNT(*) FROM payment_orders WHERE client_id = ? AND status = 'paid' AND refunded_at IS NULL",
             (client_id,),
         ).fetchone()
 
@@ -193,7 +206,7 @@ def _oldest_paid_order_no(connection: Any, client_id: str) -> str | None:
     row = connection.execute(
         """
         SELECT order_no FROM payment_orders
-        WHERE client_id = ? AND status = 'paid'
+        WHERE client_id = ? AND status = 'paid' AND refunded_at IS NULL
         ORDER BY paid_at, order_no
         LIMIT 1
         """,
@@ -207,7 +220,7 @@ def _mark_used(connection: Any, order_no: str, stamp: str) -> bool:
         """
         UPDATE payment_orders
         SET status = 'used', used_at = ?, updated_at = ?
-        WHERE order_no = ? AND status = 'paid'
+        WHERE order_no = ? AND status = 'paid' AND refunded_at IS NULL
         """,
         (stamp, stamp, order_no),
     )
@@ -249,7 +262,7 @@ def release_used_order(connection: Any, order_no: str, *, now: datetime | None =
             """
             UPDATE payment_orders
             SET status = 'paid', used_at = NULL, updated_at = ?
-            WHERE order_no = ? AND status = 'used'
+            WHERE order_no = ? AND status = 'used' AND refunded_at IS NULL
             """,
             (stamp, order_no),
         )
@@ -257,6 +270,97 @@ def release_used_order(connection: Any, order_no: str, *, now: datetime | None =
         return int(cursor.rowcount)
 
     return _with_table(connection, operation) == 1
+
+
+def mark_refunded(connection: Any, order_no: str, *, now: datetime | None = None) -> bool:
+    """已支付或已使用的订单收到退款关闭。退过的再次标记也算成功。"""
+    return _stamp_column(
+        connection,
+        order_no,
+        column="refunded_at",
+        where="status IN ('paid', 'used')",
+        now=now,
+    )
+
+
+def mark_closed(connection: Any, order_no: str, *, now: datetime | None = None) -> bool:
+    """待付订单超时或被支付宝关闭。已关闭再次标记也算成功。"""
+    return _stamp_column(
+        connection,
+        order_no,
+        column="closed_at",
+        where="status = 'pending' AND refunded_at IS NULL",
+        now=now,
+    )
+
+
+def _stamp_column(
+    connection: Any,
+    order_no: str,
+    *,
+    column: str,
+    where: str,
+    now: datetime | None,
+) -> bool:
+    if column not in {"closed_at", "refunded_at"}:
+        raise ValueError("unsupported payment timestamp")
+    stamp = _iso(now)
+
+    def operation() -> bool:
+        cursor = connection.execute(
+            f"""
+            UPDATE payment_orders
+            SET {column} = ?, updated_at = ?
+            WHERE order_no = ? AND {where} AND {column} IS NULL
+            """,
+            (stamp, stamp, order_no),
+        )
+        connection.commit()
+        if int(cursor.rowcount) == 1:
+            return True
+        current = find_order(connection, order_no)
+        return current is not None and bool(current.get(column))
+
+    return _with_table(connection, operation)
+
+
+def list_orders(connection: Any, *, limit: int = 50) -> list[dict[str, Any]]:
+    safe_limit = min(max(int(limit), 1), 100)
+
+    def operation() -> list[Any]:
+        return connection.execute(
+            f"""
+            SELECT {ORDER_COLUMNS} FROM payment_orders
+            ORDER BY created_at DESC, order_no DESC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+
+    return [order for row in _with_table(connection, operation) if (order := _row_to_order(row))]
+
+
+def list_stale_pending_orders(
+    connection: Any,
+    *,
+    created_before: str,
+    limit: int = 40,
+) -> list[dict[str, Any]]:
+    safe_limit = min(max(int(limit), 1), 100)
+
+    def operation() -> list[Any]:
+        return connection.execute(
+            f"""
+            SELECT {ORDER_COLUMNS} FROM payment_orders
+            WHERE status = 'pending' AND closed_at IS NULL AND refunded_at IS NULL
+              AND created_at <= ?
+            ORDER BY created_at, order_no
+            LIMIT ?
+            """,
+            (created_before, safe_limit),
+        ).fetchall()
+
+    return [order for row in _with_table(connection, operation) if (order := _row_to_order(row))]
 
 
 def save_prediction_result(
@@ -345,6 +449,7 @@ def _move_order_owner(connection: Any, order_no: str, client_id: str, now: datet
                 UPDATE payment_orders
                 SET client_id = ?, updated_at = ?
                 WHERE order_no = ? AND status IN ('paid', 'used')
+                  AND refunded_at IS NULL AND closed_at IS NULL
                 """,
                 (client_id, stamp, order_no),
             )

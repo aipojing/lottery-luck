@@ -106,7 +106,9 @@ def test_payment_routes_are_hidden_when_disabled(monkeypatch, repo):
         assert plain.post("/api/payments/orders", headers=headers).status_code == 404
         assert plain.get("/api/payments/orders/LL000000000000", headers=headers).status_code == 404
         assert plain.post("/api/payments/recover", json={"order_no": "LL000000000000"}, headers=headers).status_code == 404
-        assert plain.post(NOTIFY_PATH, content="a=b").status_code == 404
+        notify = plain.post(NOTIFY_PATH, content="a=b")
+        assert notify.status_code == 503
+        assert notify.text == "fail"
         status = plain.get("/api/payments/status", headers=headers)
     finally:
         app.dependency_overrides.pop(get_repository, None)
@@ -472,6 +474,109 @@ def test_notify_for_another_seller_is_rejected_when_configured(client, keys, rep
 def test_notify_for_unknown_order_is_not_acknowledged(client, keys):
     response = _notify(client, signed_notification(keys, out_trade_no="LLunknown000000000000000000"))
     assert response.text == "fail"
+
+
+def test_notify_settles_when_the_payment_flag_is_off(client, keys, repo, monkeypatch):
+    order_no = _create(client)["order"]["order_no"]
+    monkeypatch.setenv("LOTTERY_LUCK_PAYMENT_ENABLED", "false")
+
+    assert _notify(client, signed_notification(keys, out_trade_no=order_no)).text == "success"
+    assert _status_of(repo, order_no)[0] == "paid"
+    assert client.post("/api/payments/orders", headers={"X-Lottery-Client-Id": CLIENT}).status_code == 404
+
+
+def test_trade_closed_refunds_a_paid_order(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    _pay(client, keys, order_no)
+
+    response = _notify(client, signed_notification(keys, out_trade_no=order_no, trade_status="TRADE_CLOSED"))
+
+    assert response.text == "success"
+    assert repo.available_prediction_credits(CLIENT) == 0
+    assert repo.claim_prediction_credit(CLIENT) is None
+    body = _get(client, order_no).json()
+    assert body["order"]["status"] == "refunded"
+    assert body["payment_confirmed"] == "refunded"
+
+
+def test_trade_closed_does_not_restore_a_used_order(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    _pay(client, keys, order_no)
+    assert repo.claim_prediction_credit(CLIENT) == order_no
+
+    assert _notify(client, signed_notification(keys, out_trade_no=order_no, trade_status="TRADE_CLOSED")).text == "success"
+
+    assert repo.release_prediction_credit(order_no) is False
+    assert _status_of(repo, order_no)[0] == "used"
+    assert repo.get_payment_order(order_no)["refunded_at"]
+
+
+def test_reconcile_settles_a_paid_order_when_notify_never_arrived(client, gateway, repo, monkeypatch):
+    monkeypatch.setenv("CRON_SECRET", "cron-test-secret")
+    order_no = _create(client)["order"]["order_no"]
+    _age_order(repo, order_no, "2026-12-08T00:00:00+00:00")
+    gateway.nodes["alipay.trade.query"] = trade_query_node(order_no)
+
+    denied = client.get("/api/cron/reconcile-payments")
+    response = client.get(
+        "/api/cron/reconcile-payments",
+        headers={"Authorization": "Bearer cron-test-secret"},
+    )
+
+    assert denied.status_code == 401
+    assert response.status_code == 200
+    assert response.json()["settled"] == 1
+    assert _status_of(repo, order_no) == ("paid", "2026120822001400000000000002")
+
+
+def test_reconcile_closes_an_unpaid_order_after_it_expires(client, gateway, repo, monkeypatch):
+    monkeypatch.setenv("CRON_SECRET", "cron-test-secret")
+    order_no = _create(client)["order"]["order_no"]
+    _age_order(repo, order_no, "2026-12-08T00:00:00+00:00")
+    gateway.nodes["alipay.trade.query"] = trade_not_exist_node(order_no)
+
+    response = client.get(
+        "/api/cron/reconcile-payments",
+        headers={"Authorization": "Bearer cron-test-secret"},
+    )
+
+    assert response.json()["closed"] == 1
+    body = _get(client, order_no).json()
+    assert body["order"]["status"] == "closed"
+    assert body["payment_confirmed"] == "unpaid"
+    assert repo.available_prediction_credits(CLIENT) == 0
+
+
+def test_admin_lists_orders_and_settles_only_when_alipay_confirms(client, gateway, repo, monkeypatch):
+    monkeypatch.setenv("LOTTERY_LUCK_ADMIN_TOKEN", "admin-test-token")
+    headers = {"X-Lottery-Admin-Token": "admin-test-token"}
+    order_no = _create(client)["order"]["order_no"]
+
+    assert client.get("/api/admin/payments/orders").status_code == 401
+    listed = client.get("/api/admin/payments/orders", headers=headers)
+    assert listed.status_code == 200
+    assert listed.json()["orders"][0]["order_no"] == order_no
+    assert listed.json()["orders"][0]["status"] == "pending"
+    assert listed.json()["orders"][0]["amount_cents"] == 100
+
+    gateway.nodes["alipay.trade.query"] = trade_not_exist_node(order_no)
+    unpaid = client.post(f"/api/admin/payments/orders/{order_no}/settle", headers=headers)
+    assert unpaid.status_code == 409
+    assert _status_of(repo, order_no)[0] == "pending"
+
+    gateway.nodes["alipay.trade.query"] = trade_query_node(order_no)
+    settled = client.post(f"/api/admin/payments/orders/{order_no}/settle", headers=headers)
+    assert settled.status_code == 200
+    assert settled.json()["order"]["status"] == "paid"
+    assert settled.json()["order"]["alipay_trade_no"]
+
+
+def _age_order(repo, order_no, created_at):
+    with sqlite3.connect(repo.db_path) as connection:
+        connection.execute(
+            "UPDATE payment_orders SET created_at = ? WHERE order_no = ?",
+            (created_at, order_no),
+        )
 
 
 def test_notify_waiting_status_is_acknowledged_without_settling(client, keys, repo):
