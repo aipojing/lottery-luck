@@ -23,7 +23,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from . import alipay
 from .alipay import AlipayConfig, GatewayTransport, TradeRecord
 from .config import env_flag
-from .payment_store import STATUS_PENDING
+from .payment_store import STATUS_PAID, STATUS_PENDING, STATUS_USED
 
 LOGGER = logging.getLogger(__name__)
 
@@ -241,12 +241,22 @@ def settle_trade(
         LOGGER.info("payment order settled order_no=%s", order["order_no"])
         return True
     current = repo.get_payment_order(order["order_no"]) or {}
-    if current.get("alipay_trade_no") != record.trade_no:
+    stored_trade_no = current.get("alipay_trade_no")
+    if stored_trade_no and stored_trade_no != record.trade_no:
+        # 同一订单上的第二笔付款无法入账。应答 success，避免支付宝无限重试；需人工处理。
         LOGGER.error(
             "a second alipay payment arrived for a settled order order_no=%s; needs a person",
             order["order_no"],
         )
-    return True
+        return True
+    if current.get("status") in {STATUS_PAID, STATUS_USED} and stored_trade_no == record.trade_no:
+        return True
+    LOGGER.error(
+        "payment order remained unsettled order_no=%s status=%s",
+        order["order_no"],
+        current.get("status"),
+    )
+    return False
 
 
 def handle_notification(
