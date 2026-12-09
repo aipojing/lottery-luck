@@ -446,7 +446,7 @@ def test_fetch_game_rows_fallback_prefers_official_source(monkeypatch):
 
     rows = sports_crawler.fetch_game_rows_fallback("dlt", page_size=5, page_no=1)
 
-    assert rows == [{"lotteryDrawNum": "26139", "source": "official"}]
+    assert rows == [{"lotteryDrawNum": "26139", "source": "official", "drawSource": "official"}]
     assert mirror_calls == []
 
 
@@ -475,7 +475,15 @@ def test_fetch_game_rows_fallback_uses_mirror_when_official_fails(monkeypatch, o
 
     rows = sports_crawler.fetch_game_rows_fallback("dlt", page_size=5, page_no=2)
 
-    assert rows == [{"lotteryDrawNum": "26130", "game": "dlt", "page_size": 5, "page_no": 2}]
+    assert rows == [
+        {
+            "lotteryDrawNum": "26130",
+            "game": "dlt",
+            "page_size": 5,
+            "page_no": 2,
+            "drawSource": "mirror",
+        }
+    ]
 
 
 def test_fetch_rows_by_source_routes_fallback(monkeypatch):
@@ -564,3 +572,79 @@ def test_crawl_sports_games_refills_grades_for_mirror_era_rows(tmp_path, monkeyp
     with sqlite3.connect(db_path) as check:
         stored = check.execute("SELECT prizegrades_json FROM draws").fetchone()[0]
     assert json.loads(stored) == [{"prizeLevel": "直选", "stakeAmount": "1,040"}]
+
+
+def test_mirror_pl5_keeps_five_numbers():
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "code": 1,
+                "data": {
+                    "data": {
+                        "list": [
+                            {
+                                "code": "26045",
+                                "day": "2026-02-24",
+                                "one": "1",
+                                "two": "2",
+                                "three": "3",
+                                "four": "4",
+                                "five": "5",
+                                "six": "9",
+                                "seven": "8",
+                            }
+                        ]
+                    }
+                },
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    rows = sports_crawler.fetch_game_rows_mirror("pl5", client=client)
+
+    assert rows[0]["lotteryDrawResult"] == "1 2 3 4 5"
+
+
+def test_short_pl5_rows_are_not_stored(tmp_path, monkeypatch):
+    db_path = tmp_path / "short-pl5.sqlite"
+    _create_sports_crawl_database(db_path)
+    monkeypatch.setattr(
+        sports_crawler,
+        "fetch_game_rows_mirror",
+        lambda *args, **kwargs: [
+            {
+                "lotteryDrawNum": "26045",
+                "lotteryDrawTime": "2026-02-24",
+                "lotteryDrawResult": "1 2 3",
+            }
+        ],
+    )
+
+    result = sports_crawler.crawl_sports_games(["pl5"], source="mirror", db_path=db_path)
+
+    assert result["failed_games"] == ["pl5"]
+    assert result["wrote_count"] == 0
+    with sqlite3.connect(db_path) as check:
+        assert check.execute("SELECT COUNT(*) FROM draws").fetchone()[0] == 0
+
+
+def test_sports_crawl_retries_a_failed_game_once(tmp_path, monkeypatch):
+    db_path = tmp_path / "retry.sqlite"
+    _create_sports_crawl_database(db_path)
+    calls = {"count": 0}
+
+    def flaky(*args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeError("temporary")
+        return [VALID_SPORTS_ROW]
+
+    monkeypatch.setattr(sports_crawler, "fetch_game_rows", flaky)
+
+    result = sports_crawler.crawl_sports_games(["pl3"], source="direct", db_path=db_path)
+
+    assert calls["count"] == 2
+    assert result["failed_games"] == []
+    assert result["wrote_count"] == 1
+    assert result["games"][0]["status"] == "success"

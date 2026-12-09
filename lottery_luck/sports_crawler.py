@@ -13,7 +13,14 @@ from typing import Any, Callable
 
 import httpx
 
-from .crawler import _json_stringify, _split_draw_date, _stringify, upsert_new_draws
+from .crawler import (
+    _json_stringify,
+    _split_draw_date,
+    _stringify,
+    ensure_draw_source_column,
+    run_with_one_retry,
+    upsert_new_draws,
+)
 from .data_health import duration_ms, record_crawl_log, utc_now_iso
 from .database import connect_database
 from .rules import GAME_RULES
@@ -154,6 +161,7 @@ def normalize_sports_row(game_key: str, row: dict[str, Any]) -> dict[str, Any]:
         "prizegrades_json": _json_stringify(prizegrades),
         "raw_json": json.dumps(row, ensure_ascii=False, sort_keys=True),
         "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "draw_source": _stringify(_first_value(row, "drawSource", "draw_source")),
     }
 
 
@@ -248,7 +256,7 @@ def fetch_game_rows_mirror(
         if not isinstance(rows, list):
             raise ValueError("unexpected sports mirror payload shape")
 
-        number_count = 7 if game == "dlt" else 3
+        number_count = GAME_RULES[game].main_count + GAME_RULES[game].special_count
         return [
             {
                 "lotteryDrawNum": row.get("code"),
@@ -334,7 +342,7 @@ def fetch_game_rows_fallback(
     mirror can silently stop updating a single game, so neither is enough alone.
     """
     try:
-        return fetch_game_rows(
+        rows = fetch_game_rows(
             game_key, page_size=page_size, page_no=page_no, base_url=base_url
         )
     except (httpx.HTTPError, ValueError) as exc:
@@ -344,7 +352,11 @@ def fetch_game_rows_fallback(
             type(exc).__name__,
             exc,
         )
-        return fetch_game_rows_mirror(game_key, page_size=page_size, page_no=page_no)
+        return _stamp_raw_source(
+            fetch_game_rows_mirror(game_key, page_size=page_size, page_no=page_no),
+            "mirror",
+        )
+    return _stamp_raw_source(rows, "official")
 
 
 def _playwright_fetch_payload(
@@ -440,6 +452,7 @@ def crawl_sports_games(
     else:
         factory = connect_database
     with factory() as connection:
+        ensure_draw_source_column(connection)
         for game_key in games:
             game = _require_sports_game(game_key)
             started_at = utc_now_iso()
@@ -447,23 +460,19 @@ def crawl_sports_games(
             status = "success"
             error = ""
             try:
-                rows = []
-                for page_offset in range(max(1, pages)):
-                    current_page = page_no + page_offset
-                    rows.extend(
-                        _fetch_rows_by_source(
-                            game,
-                            source=source,
-                            page_size=page_size,
-                            page_no=current_page,
-                            base_url=base_url,
-                            timeout_ms=timeout_ms,
-                            headless=headless,
-                        )
-                    )
-                draws = [normalize_sports_row(game, row) for row in rows]
-                game_wrote_count = upsert_new_draws(
-                    connection, draws, refill_missing_grades=True
+                game_wrote_count = run_with_one_retry(
+                    connection,
+                    lambda game=game: _write_sports_game(
+                        connection,
+                        game,
+                        source=source,
+                        page_size=page_size,
+                        page_no=page_no,
+                        pages=pages,
+                        base_url=base_url,
+                        timeout_ms=timeout_ms,
+                        headless=headless,
+                    ),
                 )
             except Exception as exc:
                 connection.rollback()
@@ -506,6 +515,76 @@ def crawl_sports_games(
     }
 
 
+def _write_sports_game(
+    connection: sqlite3.Connection,
+    game: str,
+    *,
+    source: str,
+    page_size: int,
+    page_no: int,
+    pages: int,
+    base_url: str | None,
+    timeout_ms: int,
+    headless: bool,
+) -> int:
+    rows: list[dict[str, Any]] = []
+    for page_offset in range(max(1, pages)):
+        rows.extend(
+            _fetch_rows_by_source(
+                game,
+                source=source,
+                page_size=page_size,
+                page_no=page_no + page_offset,
+                base_url=base_url,
+                timeout_ms=timeout_ms,
+                headless=headless,
+            )
+        )
+    draws = _draws_with_expected_counts(game, rows)
+    return upsert_new_draws(connection, draws, refill_missing_grades=True)
+
+
+def _draws_with_expected_counts(game: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rule = GAME_RULES[game]
+    accepted = []
+    for row in rows:
+        draw = normalize_sports_row(game, row)
+        main_count, special_count = _stored_number_counts(draw)
+        if main_count != rule.main_count or special_count != rule.special_count:
+            logger.warning(
+                "skip %s issue %s: number count %s+%s",
+                game,
+                draw.get("issue"),
+                main_count,
+                special_count,
+            )
+            continue
+        accepted.append(draw)
+    if rows and not accepted:
+        raise ValueError(f"{game} draw rows failed number count check")
+    return accepted
+
+
+def _stored_number_counts(draw: dict[str, Any]) -> tuple[int, int]:
+    main = [part for part in str(draw.get("red_numbers") or "").split(",") if part]
+    special = [part for part in str(draw.get("blue_number") or "").split(",") if part]
+    return len(main), len(special)
+
+
+def _stamp_raw_source(rows: list[dict[str, Any]], source: str) -> list[dict[str, Any]]:
+    stamped = []
+    for row in rows:
+        if isinstance(row, dict):
+            stamped.append({**row, "drawSource": source})
+        else:
+            stamped.append(row)
+    return stamped
+
+
+def _stamp_official(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return _stamp_raw_source(rows, "official")
+
+
 def _fetch_rows_by_source(
     game_key: str,
     *,
@@ -516,43 +595,17 @@ def _fetch_rows_by_source(
     timeout_ms: int,
     headless: bool,
 ) -> list[dict[str, Any]]:
-    if source == "browser":
-        return fetch_game_rows_browser(
-            game_key,
-            page_size=page_size,
-            page_no=page_no,
-            base_url=base_url,
-            timeout_ms=timeout_ms,
-            headless=headless,
-        )
-    if source == "direct":
-        return fetch_game_rows(
-            game_key,
-            page_size=page_size,
-            page_no=page_no,
-            base_url=base_url,
-        )
-    if source == "fallback":
-        return fetch_game_rows_fallback(
-            game_key,
-            page_size=page_size,
-            page_no=page_no,
-            base_url=base_url,
-        )
+    paging = {"page_size": page_size, "page_no": page_no}
     if source == "mirror":
-        return fetch_game_rows_mirror(
-            game_key,
-            page_size=page_size,
-            page_no=page_no,
-        )
-    return fetch_game_rows_auto(
-        game_key,
-        page_size=page_size,
-        page_no=page_no,
-        base_url=base_url,
-        timeout_ms=timeout_ms,
-        headless=headless,
-    )
+        return _stamp_raw_source(fetch_game_rows_mirror(game_key, **paging), "mirror")
+    if source == "fallback":
+        return fetch_game_rows_fallback(game_key, base_url=base_url, **paging)
+    if source == "direct":
+        return _stamp_official(fetch_game_rows(game_key, base_url=base_url, **paging))
+    browser = {"base_url": base_url, "timeout_ms": timeout_ms, "headless": headless, **paging}
+    if source == "browser":
+        return _stamp_official(fetch_game_rows_browser(game_key, **browser))
+    return _stamp_official(fetch_game_rows_auto(game_key, **browser))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -231,9 +231,9 @@ function gameNames(games) {
   return games.map((game) => GAME_LABELS[game.game_key] || game.game_name || game.game_key).join(" / ");
 }
 
-function appendActionCard(container, title, badge, message, command = "") {
+function appendActionCard(container, title, badge, message, command = "", tone = "") {
   const card = document.createElement("article");
-  card.className = "admin-action-card";
+  card.className = tone ? `admin-action-card ${tone}` : "admin-action-card";
   const head = document.createElement("div");
   head.className = "admin-action-card-head";
   const heading = document.createElement("strong");
@@ -264,11 +264,14 @@ function renderActionPlan(payload) {
   const failure = payload.failure_summary || {};
 
   if (failure.has_failure) {
+    const count = Number(failure.failed_count) || 1;
     appendActionCard(
       container,
       "最近失败原因",
-      "置顶",
+      `失败 ${count}`,
       failure.message || "最近一次补采失败，请优先处理。",
+      "",
+      "danger",
     );
   }
 
@@ -375,6 +378,7 @@ function renderLogs(logs) {
   list.className = "admin-log-list";
   logs.forEach((log) => {
     const item = document.createElement("li");
+    if (String(log.status || "").toLowerCase() === "failed") item.className = "failed";
     const game = document.createElement("b");
     game.textContent = GAME_LABELS[log.game_key] || log.game_key;
     const summary = document.createElement("span");

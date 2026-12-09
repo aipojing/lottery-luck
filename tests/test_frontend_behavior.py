@@ -2401,6 +2401,44 @@ def _admin_tasks_payload():
     return {"tasks": []}
 
 
+def _admin_failed_health_payload():
+    return {
+        "today": "2026-12-09",
+        "kpis": {
+            "healthy_games": 1,
+            "attention_games": 0,
+            "empty_games": 0,
+            "total_draws": 12,
+            "latest_crawl_at": "2026-12-09T15:30:00+00:00",
+        },
+        "games": [],
+        "logs": [
+            {
+                "game_key": "qlc",
+                "source": "api",
+                "status": "failed",
+                "wrote_count": 0,
+                "finished_at": "2026-12-09T15:30:00+00:00",
+                "error": "镜像超时",
+            },
+            {
+                "game_key": "ssq",
+                "source": "api",
+                "status": "success",
+                "wrote_count": 1,
+                "finished_at": "2026-12-09T15:00:00+00:00",
+                "error": "",
+            },
+        ],
+        "commands": {},
+        "failure_summary": {
+            "has_failure": True,
+            "failed_count": 1,
+            "message": "cwl:qlc 最近失败：镜像超时",
+        },
+    }
+
+
 def _route_admin_api(page, live_server_url, handler):
     page.route(f"{live_server_url}/api/admin/**", handler)
 
@@ -5514,6 +5552,66 @@ def test_admin_correct_token_validates_then_stores_and_unlocks(
         "/api/admin/tasks",
     }
     assert all(request["token"] == "correct-token" for request in requests)
+
+
+def test_admin_health_page_highlights_failed_crawls(live_server_url, browser_page):
+    requests = []
+
+    def route_admin(route):
+        path = route.request.url.removeprefix(live_server_url).split("?", 1)[0]
+        requests.append(path)
+        if path == "/api/admin/settings":
+            body = _admin_settings_payload()
+        elif path == "/api/admin/data-health":
+            body = _admin_failed_health_payload()
+        elif path == "/api/admin/payments/orders":
+            body = {"orders": []}
+        else:
+            body = _admin_tasks_payload()
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(body, ensure_ascii=False),
+        )
+
+    _route_admin_api(browser_page, live_server_url, route_admin)
+    browser_page.goto(f"{live_server_url}/admin.html")
+    browser_page.locator("#adminTokenInput").fill("correct-token")
+    browser_page.locator("#adminUnlockButton").click()
+
+    danger = browser_page.locator(".admin-action-card.danger")
+    danger.wait_for()
+    assert "失败 1" in danger.inner_text()
+    assert "镜像超时" in danger.inner_text()
+    failed_log = browser_page.locator(".admin-log-list li.failed")
+    assert failed_log.count() == 1
+    assert "七乐彩" in failed_log.inner_text()
+    assert "镜像超时" in failed_log.inner_text()
+    colors = browser_page.evaluate(
+        """() => {
+          const style = getComputedStyle(document.querySelector(".admin-action-card.danger strong"));
+          const dangerCard = getComputedStyle(document.querySelector(".admin-action-card.danger"));
+          const plainCard = getComputedStyle(document.querySelector(".admin-action-card:not(.danger)"));
+          const failed = getComputedStyle(document.querySelector(".admin-log-list li.failed"));
+          const ok = getComputedStyle(document.querySelector(".admin-log-list li:not(.failed)"));
+          return {
+            title: style.color,
+            dangerBorder: dangerCard.borderTopColor,
+            plainBorder: plainCard.borderTopColor,
+            failedBackground: failed.backgroundColor,
+            okBackground: ok.backgroundColor,
+          };
+        }"""
+    )
+    assert colors["title"] == "rgb(240, 194, 176)"
+    assert colors["dangerBorder"] != colors["plainBorder"]
+    assert colors["failedBackground"] != colors["okBackground"]
+    assert set(requests) == {
+        "/api/admin/settings",
+        "/api/admin/data-health",
+        "/api/admin/payments/orders",
+        "/api/admin/tasks",
+    }
 
 
 def test_admin_existing_session_token_validates_before_unlocking(

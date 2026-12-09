@@ -4,7 +4,7 @@ import os
 import sqlite3
 import subprocess
 import sys
-from datetime import date as real_date
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1396,11 +1396,11 @@ def test_authorized_cron_runs_cwl_then_sports_with_mirror_fallback(monkeypatch):
     assert response.status_code == 200
     assert response.json()["ok"] is True
     assert [call["provider"] for call in calls] == ["cwl", "sports"]
-    assert calls[0]["games"] == ["ssq", "3d", "kl8"]
-    assert calls[1]["games"] == ["dlt", "pl3"]
+    assert calls[0]["games"] == ["ssq", "3d", "kl8", "qlc"]
+    assert calls[1]["games"] == ["dlt", "pl3", "pl5"]
     assert calls[1]["source"] == "fallback"
-    assert response.json()["results"][0]["result"]["games"] == ["ssq", "3d", "kl8"]
-    assert response.json()["results"][1]["result"]["games"] == ["dlt", "pl3"]
+    assert response.json()["results"][0]["result"]["games"] == ["ssq", "3d", "kl8", "qlc"]
+    assert response.json()["results"][1]["result"]["games"] == ["dlt", "pl3", "pl5"]
     assert response.json()["results"][1]["result"]["source"] == "fallback"
 
 
@@ -1693,8 +1693,8 @@ def test_admin_data_health_endpoint_hides_non_frontend_games():
     assert [game["game_key"] for game in payload["games"]] == ["ssq"]
     assert payload["kpis"]["total_games"] == 1
     assert payload["kpis"]["total_draws"] == 2026
-    assert "qlc" not in payload["commands"]["cwl"]
-    assert "pl5" not in payload["commands"]["sports_browser"]
+    assert "qlc" in payload["commands"]["cwl"]
+    assert "pl5" in payload["commands"]["sports_browser"]
 
 
 def test_admin_run_task_defaults_to_visible_sports_games(monkeypatch):
@@ -2685,12 +2685,10 @@ def test_predict_refund_failure_preserves_original_error_and_runs_once(monkeypat
 
 
 def test_predict_3d_adds_server_target_freshness_and_number_metrics(monkeypatch):
-    class FrozenDate(real_date):
-        @classmethod
-        def today(cls):
-            return cls(2026, 7, 13)
-
-    monkeypatch.setattr("lottery_luck.data_health.date", FrozenDate)
+    monkeypatch.setattr(
+        "lottery_luck.data_health.beijing_today",
+        lambda now=None: date(2026, 7, 13),
+    )
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     payload = _engine_payload(best_draw_date="2026-07-13", numbers=[1, 2, 3])
     _install_predict_engine(monkeypatch, payload)

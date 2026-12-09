@@ -204,8 +204,8 @@ def build_data_health_report(
         "logs": crawl_logs,
         "failure_summary": _failure_summary(crawl_logs),
         "commands": {
-            "sports_browser": "python -m lottery_luck.sports_crawler --games dlt,pl3 --source browser --page-size 100 --pages 3",
-            "cwl": "python -m lottery_luck.crawler --games ssq,3d,kl8 --page-size 100",
+            "sports_browser": "python -m lottery_luck.sports_crawler --games dlt,pl3,pl5 --source browser --page-size 100 --pages 3",
+            "cwl": "python -m lottery_luck.crawler --games ssq,3d,kl8,qlc --page-size 100",
         },
     }
 
@@ -340,19 +340,25 @@ def _failure_summary(crawl_logs: list[dict[str, Any]]) -> dict[str, Any]:
         ),
         None,
     )
+    failed_count = _failed_log_count(crawl_logs)
     if not failed:
-        return {"has_failure": False, "message": "暂无失败日志。"}
+        return {"has_failure": False, "failed_count": 0, "message": "暂无失败日志。"}
 
     game_key = str(failed.get("game_key") or "")
     provider = str(failed.get("provider") or "")
     error = str(failed.get("error") or "未知错误")
     return {
         "has_failure": True,
+        "failed_count": failed_count,
         "provider": provider,
         "game_key": game_key,
         "finished_at": str(failed.get("finished_at") or ""),
         "message": f"{provider}:{game_key} 最近失败：{error}",
     }
+
+
+def _failed_log_count(crawl_logs: list[dict[str, Any]]) -> int:
+    return sum(1 for log in crawl_logs if not _is_successful_log(log))
 
 
 def _latest_expected_draw_date(game_key: str, current_day: date) -> str:

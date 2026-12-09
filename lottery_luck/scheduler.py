@@ -13,6 +13,10 @@ from .repository import LotteryRepository
 from .sports_crawler import crawl_sports_games
 
 
+PROVIDER_ALLOWED_GAMES = {
+    "cwl": ["ssq", "3d", "kl8", "qlc"],
+    "sports": ["dlt", "pl3", "pl5"],
+}
 PROVIDER_DEFAULT_GAMES = {
     "cwl": ["ssq", "3d", "kl8"],
     "sports": ["dlt", "pl3", "pl5"],
@@ -36,7 +40,7 @@ def crawl_dispatch_guard() -> Iterator[None]:
 
 def normalize_scheduler_games(provider: str, games: str | list[str]) -> list[str]:
     provider_key = provider.strip().lower()
-    allowed = set(PROVIDER_DEFAULT_GAMES[provider_key])
+    allowed = set(PROVIDER_ALLOWED_GAMES[provider_key])
     if isinstance(games, str):
         raw = games.replace("，", ",").replace("、", ",").replace("/", ",").split(",")
     else:

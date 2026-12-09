@@ -3463,6 +3463,17 @@ h2 {
   padding: 13px;
 }
 
+.admin-action-card.danger {
+  border-color: rgba(231, 161, 135, 0.9);
+  background: rgba(120, 42, 24, 0.34);
+}
+
+.admin-action-card.danger strong,
+.admin-action-card.danger span,
+.admin-action-card.danger p {
+  color: #f0c2b0;
+}
+
 .admin-action-card-head {
   display: flex;
   align-items: center;
@@ -3718,6 +3729,11 @@ h2 {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.admin-log-list li.failed {
+  border-color: rgba(231, 161, 135, 0.85);
+  background: rgba(120, 42, 24, 0.28);
 }
 
 .admin-log-list li {

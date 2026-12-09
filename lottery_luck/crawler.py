@@ -171,6 +171,40 @@ def _has_grades(value: Any) -> bool:
     return _stringify(value).strip() not in EMPTY_GRADES
 
 
+def _incoming_should_replace(
+    stored: tuple[Any, str],
+    draw: dict[str, Any],
+    can_refill: bool,
+) -> bool:
+    stored_grades, stored_source = stored
+    incoming_source = str(draw.get("draw_source") or "")
+    if stored_source == "mirror" and incoming_source == "official":
+        return True
+    if stored_source == "official" and incoming_source == "mirror":
+        return False
+    if not can_refill:
+        return False
+    return not _has_grades(stored_grades) and _has_grades(draw.get("prizegrades_json"))
+
+
+def ensure_draw_source_column(connection: sqlite3.Connection) -> None:
+    """Remember whether a row came from the official feed or the mirror."""
+    if "draw_source" in _draw_columns(connection):
+        return
+    connection.execute(
+        "ALTER TABLE draws ADD COLUMN draw_source TEXT NOT NULL DEFAULT ''"
+    )
+
+
+def run_with_one_retry(connection: sqlite3.Connection, operation: Callable[[], int]) -> int:
+    """Run a game write once, and once more after rolling back the first failure."""
+    try:
+        return operation()
+    except Exception:
+        connection.rollback()
+        return operation()
+
+
 def upsert_new_draws(
     connection: sqlite3.Connection,
     draws: list[dict[str, Any]],
@@ -194,25 +228,27 @@ def upsert_new_draws(
     if any(not issue for issue in issues):
         raise ValueError("issue must be non-empty")
 
-    can_refill = refill_missing_grades and "prizegrades_json" in _draw_columns(connection)
+    if any("draw_source" in draw for draw in draws):
+        ensure_draw_source_column(connection)
+    columns = _draw_columns(connection)
+    can_refill = refill_missing_grades and "prizegrades_json" in columns
+    has_source = "draw_source" in columns
     grades_sql = "prizegrades_json" if can_refill else "NULL"
+    source_sql = "draw_source" if has_source else "''"
     placeholders = ", ".join("?" for _ in issues)
-    stored_grades = {
-        str(row[0]): row[1]
+    stored_rows = {
+        str(row[0]): (row[1], str(row[2] or ""))
         for row in connection.execute(
-            f"SELECT issue, {grades_sql} FROM draws WHERE game_key = ? AND issue IN ({placeholders})",
+            f"SELECT issue, {grades_sql}, {source_sql} FROM draws "
+            f"WHERE game_key = ? AND issue IN ({placeholders})",
             (next(iter(game_keys)), *issues),
         )
     }
     pending = [
         draw
         for draw, issue in zip(draws, issues, strict=True)
-        if issue not in stored_grades
-        or (
-            can_refill
-            and not _has_grades(stored_grades[issue])
-            and _has_grades(draw.get("prizegrades_json"))
-        )
+        if issue not in stored_rows
+        or _incoming_should_replace(stored_rows[issue], draw, can_refill)
     ]
     upsert_draws(connection, pending)
     return len(pending)
@@ -257,6 +293,16 @@ def fetch_game_rows(
             request_client.close()
 
 
+def _write_cwl_game(
+    connection: sqlite3.Connection,
+    game_key: str,
+    page_size: int,
+) -> int:
+    rows = fetch_game_rows(game_key, page_size=page_size, page_no=1)
+    draws = [normalize_api_row(game_key, row) for row in rows]
+    return upsert_new_draws(connection, draws)
+
+
 def crawl_cwl_games(
     games: list[str],
     *,
@@ -279,9 +325,12 @@ def crawl_cwl_games(
             error = ""
             wrote_count = 0
             try:
-                rows = fetch_game_rows(game_key, page_size=page_size, page_no=1)
-                draws = [normalize_api_row(game_key, row) for row in rows]
-                wrote_count = upsert_new_draws(connection, draws)
+                wrote_count = run_with_one_retry(
+                    connection,
+                    lambda game_key=game_key: _write_cwl_game(
+                        connection, game_key, page_size
+                    ),
+                )
             except Exception as exc:
                 connection.rollback()
                 status = "failed"

@@ -613,3 +613,57 @@ def test_upsert_new_draws_without_refill_flag_still_skips_missing_grade_rows():
 
     assert wrote_count == 0
     assert connection.execute("SELECT prizegrades_json FROM draws").fetchall() == [("[]",)]
+
+
+def test_official_draw_replaces_mirror_numbers_and_mirror_does_not_replace_official():
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        """
+        CREATE TABLE draws (
+            game_key TEXT,
+            issue TEXT,
+            red_numbers TEXT,
+            prizegrades_json TEXT,
+            PRIMARY KEY (game_key, issue)
+        )
+        """
+    )
+
+    crawler.upsert_new_draws(
+        connection,
+        [{
+            "game_key": "pl5",
+            "issue": "2026045",
+            "red_numbers": "1,2,3",
+            "prizegrades_json": "[]",
+            "draw_source": "mirror",
+        }],
+    )
+    replaced = crawler.upsert_new_draws(
+        connection,
+        [{
+            "game_key": "pl5",
+            "issue": "2026045",
+            "red_numbers": "1,2,3,4,5",
+            "prizegrades_json": '[{"prizeLevel": "一等奖"}]',
+            "draw_source": "official",
+        }],
+        refill_missing_grades=True,
+    )
+    blocked = crawler.upsert_new_draws(
+        connection,
+        [{
+            "game_key": "pl5",
+            "issue": "2026045",
+            "red_numbers": "9,9,9,9,9",
+            "prizegrades_json": "[]",
+            "draw_source": "mirror",
+        }],
+        refill_missing_grades=True,
+    )
+
+    assert replaced == 1
+    assert blocked == 0
+    assert connection.execute(
+        "SELECT red_numbers, draw_source FROM draws"
+    ).fetchone() == ("1,2,3,4,5", "official")

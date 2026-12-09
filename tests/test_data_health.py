@@ -70,7 +70,11 @@ def test_data_health_report_marks_healthy_attention_and_empty_games():
     assert report["kpis"]["attention_games"] == 1
     assert report["kpis"]["empty_games"] == 1
     assert report["kpis"]["latest_crawl_at"] == "2026-06-17T08:00:00+00:00"
-    assert report["failure_summary"] == {"has_failure": False, "message": "暂无失败日志。"}
+    assert report["failure_summary"] == {
+        "has_failure": False,
+        "failed_count": 0,
+        "message": "暂无失败日志。",
+    }
 
 
 def test_data_health_report_surfaces_latest_failure_and_missing_trend():
@@ -112,6 +116,7 @@ def test_data_health_report_surfaces_latest_failure_and_missing_trend():
     assert row["missing_trend"] == "widening"
     assert row["status_tone"] == "warning"
     assert report["failure_summary"]["has_failure"] is True
+    assert report["failure_summary"]["failed_count"] == 1
     assert report["failure_summary"]["game_key"] == "ssq"
     assert "official api timeout" in report["failure_summary"]["message"]
 
