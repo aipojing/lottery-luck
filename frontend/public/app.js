@@ -386,6 +386,7 @@ const els = {
   closePaymentDialogButton: document.querySelector("#closePaymentDialogButton"),
   cancelPaymentButton: document.querySelector("#cancelPaymentButton"),
   recheckPaymentButton: document.querySelector("#recheckPaymentButton"),
+  recoverPaymentButton: document.querySelector("#recoverPaymentButton"),
   confirmPaymentButton: document.querySelector("#confirmPaymentButton"),
 };
 
@@ -526,13 +527,13 @@ function setPaymentDialog({ title, hint, isError = false, mode = "confirm" }) {
     els.paymentDialogHint.textContent = hint;
     els.paymentDialogHint.classList.toggle("error", isError);
   }
-  const confirmLabels = { confirm: "去支付", retry: "重新支付" };
   if (els.confirmPaymentButton) {
-    els.confirmPaymentButton.hidden = !(mode in confirmLabels);
-    els.confirmPaymentButton.textContent = confirmLabels[mode] || "去支付";
+    els.confirmPaymentButton.hidden = mode !== "confirm";
+    els.confirmPaymentButton.textContent = "去支付";
     els.confirmPaymentButton.disabled = false;
   }
-  if (els.recheckPaymentButton) els.recheckPaymentButton.hidden = mode !== "retry";
+  if (els.recheckPaymentButton) els.recheckPaymentButton.hidden = mode !== "recheck";
+  if (els.recoverPaymentButton) els.recoverPaymentButton.hidden = mode !== "recover";
   if (els.cancelPaymentButton) els.cancelPaymentButton.hidden = mode === "checking";
 }
 
@@ -572,6 +573,12 @@ async function ensurePredictionPaid() {
   if (cached && !cached.enabled) return true;
   const status = await loadPaymentStatus();
   if (!window.LotteryPayment?.needsPayment(status)) return true;
+  const pending = window.LotteryPayment.readPending();
+  if (pending?.orderNo) {
+    state.payment.payload = { ...pending.payload };
+    queryPendingOrder(pending.orderNo);
+    return false;
+  }
   openPaymentConfirm(formPayload());
   return false;
 }
@@ -587,6 +594,7 @@ async function startPayment() {
     if (!window.LotteryPayment.isOrderNo(orderNo) || typeof result?.pay_url !== "string") {
       throw new Error("支付订单创建失败，请稍后重试。");
     }
+    state.payment.orderNo = orderNo;
     try {
       window.LotteryPayment.savePending(orderNo, payload);
     } catch (error) {
@@ -631,6 +639,29 @@ async function checkReturnedOrder(orderNo) {
   handlePollResult(orderNo, result);
 }
 
+async function queryPendingOrder(orderNo) {
+  state.payment.orderNo = orderNo;
+  state.payment.busy = true;
+  setPaymentDialog({
+    title: "正在确认支付结果",
+    hint: "正在向支付宝确认这笔订单，请稍候。",
+    mode: "checking",
+  });
+  showPaymentDialog();
+  let result;
+  try {
+    const payload = await fetchJson(`/api/payments/orders/${encodeURIComponent(orderNo)}`, {
+      cache: "no-store",
+    });
+    const status = payload?.order?.status;
+    result = { status: status === "paid" || status === "used" ? status : (status || "pending"), payload };
+  } catch (error) {
+    result = error?.status === 404 ? { status: "missing", error } : { status: "error", error };
+  }
+  state.payment.busy = false;
+  handlePollResult(orderNo, result);
+}
+
 function handlePollResult(orderNo, result) {
   const pending = window.LotteryPayment.readPending();
   const resumable = pending && pending.orderNo === orderNo ? pending : null;
@@ -649,14 +680,17 @@ function handlePollResult(orderNo, result) {
     window.LotteryPayment.clearPending();
     closePaymentDialog();
     if (resumable) restorePendingForm(resumable.payload);
-    setGenerateFeedback("这笔订单已用于一次起盘，如需再次起盘请重新支付。");
+    setGenerateFeedback("这笔订单已经用于一次起盘。");
     return;
   }
   if (resumable) state.payment.payload = resumable.payload;
-  const hint = result.status === "missing"
-    ? "没有找到这笔订单，请重新支付。"
-    : "暂未确认到支付结果。如已付款，请稍后点“重新查询”；未付款可点“重新支付”。";
-  setPaymentDialog({ title: "支付结果待确认", hint, isError: true, mode: "retry" });
+  const followUp = window.LotteryPayment.paymentFollowUp(result);
+  setPaymentDialog({
+    title: followUp.title,
+    hint: followUp.hint,
+    isError: followUp.mode !== "confirm",
+    mode: followUp.mode,
+  });
 }
 
 function resumePaymentReturn() {
@@ -680,14 +714,26 @@ function resetAfterAbandonedPayment(event) {
   // 在支付宝页面点浏览器“返回”会从往返缓存恢复本页，此时对话框还停在“创建订单中”。
   if (!event.persisted || !state.payment.busy) return;
   state.payment.busy = false;
-  setPaymentDialog({ hint: "尚未完成支付。可重新发起支付，或关闭后修改资料。", isError: true });
+  const pending = window.LotteryPayment.readPending();
+  const orderNo = pending?.orderNo || state.payment.orderNo;
+  if (!orderNo) {
+    setPaymentDialog({
+      title: "支付结果确认中",
+      hint: "支付结果确认中，稍后点重新查询，无需再次付款。",
+      isError: true,
+      mode: "recheck",
+    });
+    return;
+  }
+  if (pending?.payload) state.payment.payload = { ...pending.payload };
+  queryPendingOrder(orderNo);
 }
 
 function setupPaymentDialog() {
   window.addEventListener("pageshow", resetAfterAbandonedPayment);
   els.confirmPaymentButton?.addEventListener("click", startPayment);
   els.recheckPaymentButton?.addEventListener("click", () => {
-    if (state.payment.orderNo) checkReturnedOrder(state.payment.orderNo);
+    if (state.payment.orderNo) queryPendingOrder(state.payment.orderNo);
   });
   els.cancelPaymentButton?.addEventListener("click", closePaymentDialog);
   els.closePaymentDialogButton?.addEventListener("click", closePaymentDialog);

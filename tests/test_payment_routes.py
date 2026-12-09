@@ -215,6 +215,7 @@ def test_get_pending_order_settles_when_alipay_confirms_payment(client, gateway,
 
     assert response.status_code == 200
     assert response.json()["order"]["status"] == "paid"
+    assert response.json()["payment_confirmed"] == "paid"
     assert response.json()["available_credits"] == 1
     assert _status_of(repo, order_no) == ("paid", "2026120822001400000000000002")
     assert response.headers["cache-control"] == "no-store"
@@ -228,6 +229,7 @@ def test_trade_not_exist_before_payment_does_not_settle(client, gateway, repo):
 
     assert response.status_code == 200
     assert response.json()["order"]["status"] == "pending"
+    assert response.json()["payment_confirmed"] == "unpaid"
     assert response.json()["available_credits"] == 0
     assert _status_of(repo, order_no) == ("pending", None)
 
@@ -246,7 +248,10 @@ def test_query_that_does_not_prove_full_payment_does_not_settle(client, gateway,
     order_no = _create(client)["order"]["order_no"]
     gateway.nodes["alipay.trade.query"] = trade_query_node(order_no, **fields)
 
-    assert _get(client, order_no).json()["order"]["status"] == "pending"
+    body = _get(client, order_no).json()
+    assert body["order"]["status"] == "pending"
+    expected = "unpaid" if fields.get("trade_status") == "TRADE_CLOSED" else "unknown"
+    assert body["payment_confirmed"] == expected
     assert _status_of(repo, order_no)[0] == "pending"
 
 
@@ -261,6 +266,7 @@ def test_query_with_forged_signature_does_not_settle(client, gateway, repo, keys
 
     assert response.status_code == 200
     assert response.json()["order"]["status"] == "pending"
+    assert response.json()["payment_confirmed"] == "unknown"
     assert _status_of(repo, order_no)[0] == "pending"
 
 
@@ -270,13 +276,16 @@ def test_query_gateway_failure_keeps_order_pending(client, gateway):
     response = _get(client, order_no)
     assert response.status_code == 200
     assert response.json()["order"]["status"] == "pending"
+    assert response.json()["payment_confirmed"] == "unknown"
 
 
 def test_query_is_throttled_between_polls(client, gateway):
     order_no = _create(client)["order"]["order_no"]
     gateway.nodes["alipay.trade.query"] = trade_not_exist_node(order_no)
-    _get(client, order_no)
-    _get(client, order_no)
+    first = _get(client, order_no)
+    second = _get(client, order_no)
+    assert first.json()["payment_confirmed"] == "unpaid"
+    assert second.json()["payment_confirmed"] == "unknown"
     assert len([c for c in gateway.calls if c["method"] == "alipay.trade.query"]) == 1
 
 
@@ -284,7 +293,8 @@ def test_paid_order_is_not_queried_again(client, gateway):
     order_no = _create(client)["order"]["order_no"]
     gateway.nodes["alipay.trade.query"] = trade_query_node(order_no)
     _get(client, order_no)
-    _get(client, order_no)
+    second = _get(client, order_no)
+    assert second.json()["payment_confirmed"] == "paid"
     assert len(gateway.calls) == 1
 
 

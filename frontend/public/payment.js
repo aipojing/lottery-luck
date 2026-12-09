@@ -93,6 +93,31 @@
     return Boolean(status?.enabled) && !(status.availableCredits > 0);
   }
 
+  function paymentFollowUp(result) {
+    const status = result?.status;
+    const confirmed = result?.payload?.payment_confirmed;
+    if (status === "paid" || status === "used") return { mode: "done", status };
+    if (status === "missing") {
+      return {
+        mode: "recover",
+        title: "请回到原浏览器",
+        hint: "请回到发起付款的浏览器查看结果。如果已经换了浏览器，可凭订单号找回。",
+      };
+    }
+    if (status === "pending" && confirmed === "unpaid") {
+      return {
+        mode: "confirm",
+        title: "这笔尚未支付",
+        hint: "支付宝确认这笔尚未支付，可以重新发起。",
+      };
+    }
+    return {
+      mode: "recheck",
+      title: "支付结果确认中",
+      hint: "支付结果确认中，稍后点重新查询，无需再次付款。",
+    };
+  }
+
   function priceLabel(priceYuan) {
     if (!/^\d+\.\d{2}$/.test(priceYuan || "")) return "";
     return `¥${priceYuan.endsWith(".00") ? priceYuan.slice(0, -3) : priceYuan}`;
@@ -146,5 +171,6 @@
     needsPayment,
     priceLabel,
     pollOrder,
+    paymentFollowUp,
   });
 })(globalThis);

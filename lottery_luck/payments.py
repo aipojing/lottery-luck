@@ -203,24 +203,41 @@ def refresh_pending_order(
     transport: GatewayTransport,
     order: Mapping[str, Any],
     now: datetime,
-) -> dict[str, Any]:
-    """待付订单在用户轮询时主动查单；查不到、查单失败、不匹配都保持待付。"""
-    if order["status"] != STATUS_PENDING or not _query_due(order, now):
-        return dict(order)
+) -> tuple[dict[str, Any], str]:
+    """查一笔订单。第二个值是 paid、used、unpaid 或 unknown。
+
+    只有支付宝明确说交易不存在或已关闭，才是 unpaid，这时才可以新建订单。
+    查单失败、还没到复查间隔、买家仍在付款，都是 unknown。
+    """
+    status = str(order.get("status") or "")
+    if status in {STATUS_PAID, STATUS_USED}:
+        return dict(order), status
+    if status != STATUS_PENDING or not _query_due(order, now):
+        return dict(order), "unknown"
     repo.record_payment_order_check(order["order_no"], now=now)
     try:
         record = alipay.query_trade(settings.alipay, transport, order["order_no"], now=now)
     except alipay.AlipayTradeNotFound:
-        return repo.get_payment_order(order["order_no"]) or dict(order)
+        current = repo.get_payment_order(order["order_no"]) or dict(order)
+        return current, "unpaid"
     except alipay.AlipayGatewayError as exc:
         LOGGER.warning(
             "alipay trade query failed order_no=%s sub_code=%s reason=%s",
             order["order_no"], exc.sub_code, exc,
         )
-        return repo.get_payment_order(order["order_no"]) or dict(order)
+        current = repo.get_payment_order(order["order_no"]) or dict(order)
+        return current, "unknown"
     if record.is_paid:
         settle_trade(repo, order, record, now)
-    return repo.get_payment_order(order["order_no"]) or dict(order)
+        current = repo.get_payment_order(order["order_no"]) or dict(order)
+        confirmed = str(current.get("status") or "")
+        if confirmed in {STATUS_PAID, STATUS_USED}:
+            return current, confirmed
+        return current, "unknown"
+    current = repo.get_payment_order(order["order_no"]) or dict(order)
+    if record.trade_status == "TRADE_CLOSED":
+        return current, "unpaid"
+    return current, "unknown"
 
 
 def _trade_matches_order(order: Mapping[str, Any], record: TradeRecord) -> bool:

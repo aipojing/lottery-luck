@@ -175,6 +175,38 @@ describe("pay-per-prediction helpers", () => {
     expect(missing.status).toBe("missing");
   });
 
+  it("offers a new payment only after Alipay says the order is unpaid", async () => {
+    const { api } = await loadPaymentModule();
+
+    expect(api.paymentFollowUp({ status: "paid" }).mode).toBe("done");
+    expect(api.paymentFollowUp({ status: "used" }).mode).toBe("done");
+
+    const missing = api.paymentFollowUp({ status: "missing" });
+    expect(missing.mode).toBe("recover");
+    expect(missing.hint).toContain("回到发起付款的浏览器");
+    expect(missing.title).not.toContain("重新支付");
+
+    const unpaid = api.paymentFollowUp({
+      status: "pending",
+      payload: { payment_confirmed: "unpaid" },
+    });
+    expect(unpaid.mode).toBe("confirm");
+    expect(unpaid.hint).toContain("尚未支付");
+
+    const unknown = api.paymentFollowUp({
+      status: "pending",
+      payload: { payment_confirmed: "unknown" },
+    });
+    expect(unknown.mode).toBe("recheck");
+    expect(unknown.hint).toContain("无需再次付款");
+
+    const timedOut = api.paymentFollowUp({ status: "pending" });
+    const failed = api.paymentFollowUp({ status: "error" });
+    expect(timedOut.mode).toBe("recheck");
+    expect(failed.mode).toBe("recheck");
+    expect(JSON.stringify([missing, unpaid, unknown, timedOut, failed])).not.toContain("重新支付");
+  });
+
   it("clears the legacy browser-stored DeepSeek key", async () => {
     const { api, local } = await loadPaymentModule();
 

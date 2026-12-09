@@ -141,10 +141,13 @@ def get_payment_order(
     response.headers["Cache-Control"] = NO_STORE
     client_id = _require_client_id(x_lottery_client_id)
     order = _owned_order(repo, order_no, client_id)
-    fresh = payments.refresh_pending_order(repo, _settings(), transport, order, payments.utc_now())
+    fresh, confirmed = payments.refresh_pending_order(
+        repo, _settings(), transport, order, payments.utc_now()
+    )
     return {
         "order": payments.public_order(fresh),
         "available_credits": repo.available_prediction_credits(client_id),
+        "payment_confirmed": confirmed,
     }
 
 

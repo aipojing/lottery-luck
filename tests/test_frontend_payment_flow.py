@@ -32,10 +32,21 @@ def _json(route, payload, status=200):
 class PaymentApi:
     """拦截支付与起盘接口，记录调用，允许测试中途切换订单状态。"""
 
-    def __init__(self, page, base_url, *, order_status="pending", status_payload=None):
+    def __init__(
+        self,
+        page,
+        base_url,
+        *,
+        order_status="pending",
+        status_payload=None,
+        payment_confirmed=None,
+        order_missing=False,
+    ):
         self.base_url = base_url
         self.order_status = order_status
         self.status_payload = status_payload or STATUS_UNPAID
+        self.payment_confirmed = payment_confirmed
+        self.order_missing = order_missing
         self.order_polls = 0
         self.created_orders = 0
         self.result_reads = 0
@@ -71,9 +82,15 @@ class PaymentApi:
 
     def _order(self, route):
         self.order_polls += 1
+        if self.order_missing:
+            _json(route, {"detail": "order not found"}, status=404)
+            return
         order = {"order_no": ORDER_NO, "status": self.order_status, "amount_cents": 100, "amount_yuan": "1.00"}
         credits = 1 if self.order_status == "paid" else 0
-        _json(route, {"order": order, "available_credits": credits})
+        body = {"order": order, "available_credits": credits}
+        if self.payment_confirmed is not None:
+            body["payment_confirmed"] = self.payment_confirmed
+        _json(route, body)
 
     def _predict(self, route):
         self.predict_bodies.append(json.loads(route.request.post_data or "{}"))
@@ -174,9 +191,20 @@ def test_unconfirmed_payment_offers_recheck_and_repay(live_server_url, browser_p
         browser_page.wait_for_timeout(50)
 
     assert browser_page.locator("#recheckPaymentButton").is_visible()
-    assert "重新支付" in browser_page.locator("#confirmPaymentButton").inner_text()
-    assert "暂未确认" in browser_page.locator("#paymentDialogHint").inner_text()
+    assert browser_page.locator("#confirmPaymentButton").is_hidden()
+    assert "无需再次付款" in browser_page.locator("#paymentDialogHint").inner_text()
+    assert "重新支付" not in browser_page.locator("#paymentDialog").inner_text()
     assert api.predict_bodies == []
+    assert api.created_orders == 1
+
+    browser_page.locator("#cancelPaymentButton").click()
+    browser_page.locator("#submitButton").click()
+    browser_page.wait_for_function(
+        "() => document.querySelector('#paymentDialog').open"
+        + " && !document.querySelector('#recheckPaymentButton').hidden"
+    )
+    assert api.created_orders == 1
+    assert "重新支付" not in browser_page.locator("#paymentDialog").inner_text()
 
     api.order_status = "paid"
     browser_page.locator("#recheckPaymentButton").click()
@@ -191,6 +219,86 @@ def test_unconfirmed_payment_offers_recheck_and_repay(live_server_url, browser_p
         browser_page.wait_for_timeout(50)
     assert len(api.predict_bodies) == 1
     assert api.predict_bodies[0]["name"] == "付费用户"
+
+
+def test_return_in_another_browser_offers_recovery(live_server_url, browser_page):
+    api = PaymentApi(browser_page, live_server_url, order_missing=True)
+    _open_home(browser_page, live_server_url)
+    _submit_and_go_to_alipay(browser_page, api)
+
+    browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
+    browser_page.wait_for_function("() => !document.querySelector('#recoverPaymentButton').hidden")
+
+    assert "回到发起付款的浏览器" in browser_page.locator("#paymentDialogHint").inner_text()
+    assert browser_page.locator("#confirmPaymentButton").is_hidden()
+    assert browser_page.locator("#recoverPaymentButton").is_visible()
+    assert "重新支付" not in browser_page.locator("#paymentDialog").inner_text()
+    assert api.created_orders == 1
+    assert api.predict_bodies == []
+
+
+def test_confirmed_unpaid_order_offers_a_new_payment(live_server_url, browser_page):
+    api = PaymentApi(browser_page, live_server_url, payment_confirmed="unpaid")
+    _open_home(browser_page, live_server_url)
+    _fill_required_form(browser_page)
+    browser_page.evaluate(
+        """(orderNo) => {
+          sessionStorage.setItem("lotteryLuck.pendingPayment.v1", JSON.stringify({
+            orderNo,
+            payload: { name: "未支付", game_key: "ssq" },
+            savedAt: Date.now(),
+          }));
+        }""",
+        ORDER_NO,
+    )
+
+    browser_page.locator("#submitButton").click()
+    browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
+    browser_page.wait_for_function("() => !document.querySelector('#confirmPaymentButton').hidden")
+
+    assert api.created_orders == 0
+    assert api.order_polls == 1
+    assert "尚未支付" in browser_page.locator("#paymentDialogHint").inner_text()
+    assert browser_page.locator("#confirmPaymentButton").inner_text() == "去支付"
+    assert "重新支付" not in browser_page.locator("#paymentDialog").inner_text()
+
+
+def test_browser_back_queries_paid_order_before_a_new_payment(live_server_url, browser_page):
+    api = PaymentApi(browser_page, live_server_url, order_status="paid")
+    _open_home(browser_page, live_server_url)
+    _fill_required_form(browser_page)
+    browser_page.locator('input[name="name"]').fill("返回用户")
+    browser_page.evaluate(
+        """(orderNo) => {
+          const data = new FormData(document.querySelector("#predictForm"));
+          const payload = {
+            game_key: state.activeGame,
+            name: String(data.get("name") || "").trim(),
+            birth_date: data.get("birth_date"),
+            calendar_type: data.get("calendar_type") || "solar",
+            fortune_mode: data.get("fortune_mode") || "steady",
+            birth_hour: String(data.get("birth_hour") || "").trim(),
+            birth_place: String(data.get("birth_place") || "").trim(),
+            current_city: String(data.get("current_city") || "").trim(),
+          };
+          sessionStorage.setItem("lotteryLuck.pendingPayment.v1", JSON.stringify({
+            orderNo,
+            payload,
+            savedAt: Date.now(),
+          }));
+          state.payment.busy = true;
+          state.payment.orderNo = orderNo;
+          document.querySelector("#paymentDialog").showModal();
+          window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+        }""",
+        ORDER_NO,
+    )
+
+    _wait_for_landed_prediction(browser_page)
+    assert api.created_orders == 0
+    assert len(api.predict_bodies) == 1
+    assert api.predict_bodies[0]["name"] == "返回用户"
+    assert "重新支付" not in browser_page.locator("#paymentDialog").inner_text()
 
 
 def test_blocked_session_storage_still_redirects_once(live_server_url, browser_page):
