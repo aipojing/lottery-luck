@@ -355,7 +355,7 @@
   }
 
   function isReasonableClientId(value) {
-    return /^[A-Za-z0-9._:-]{8,128}$/.test(value);
+    return value !== "client-session" && /^[A-Za-z0-9._:-]{8,128}$/.test(value);
   }
 
   function existingClientId() {
@@ -368,26 +368,32 @@
     }
   }
 
+  function bytesToUuid(bytes) {
+    const next = Uint8Array.from(bytes);
+    next[6] = (next[6] & 0x0f) | 0x40;
+    next[8] = (next[8] & 0x3f) | 0x80;
+    const hex = Array.from(next, (byte) => byte.toString(16).padStart(2, "0"));
+    return [
+      hex.slice(0, 4).join(""),
+      hex.slice(4, 6).join(""),
+      hex.slice(6, 8).join(""),
+      hex.slice(8, 10).join(""),
+      hex.slice(10, 16).join(""),
+    ].join("-");
+  }
+
   function uuidFromRandomValues() {
     const cryptoApi = window.crypto;
-    if (cryptoApi?.randomUUID) return cryptoApi.randomUUID();
-    if (cryptoApi?.getRandomValues) {
-      const bytes = new Uint8Array(16);
+    if (typeof cryptoApi?.randomUUID === "function") return cryptoApi.randomUUID();
+    const bytes = new Uint8Array(16);
+    if (typeof cryptoApi?.getRandomValues === "function") {
       cryptoApi.getRandomValues(bytes);
-      bytes[6] = (bytes[6] & 0x0f) | 0x40;
-      bytes[8] = (bytes[8] & 0x3f) | 0x80;
-      const hex = Array.from(bytes, (byte) =>
-        byte.toString(16).padStart(2, "0"),
-      );
-      return [
-        hex.slice(0, 4).join(""),
-        hex.slice(4, 6).join(""),
-        hex.slice(6, 8).join(""),
-        hex.slice(8, 10).join(""),
-        hex.slice(10, 16).join(""),
-      ].join("-");
+    } else {
+      for (let index = 0; index < bytes.length; index += 1) {
+        bytes[index] = Math.floor(Math.random() * 256);
+      }
     }
-    return `client-${Date.now().toString(36)}-${performance.now().toString(36)}`;
+    return bytesToUuid(bytes);
   }
 
   function clientId() {

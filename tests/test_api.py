@@ -587,7 +587,7 @@ def test_product_client_is_loaded_before_page_scripts():
         html = response.text
 
         assert response.status_code == 200
-        assert "./product-client.js?v=20260713-product-client-v2" in html
+        assert "./product-client.js?v=20261209-client-id" in html
         assert html.index("./product-client.js?v=") < html.index(page_script)
         if path == "/analysis.html":
             assert "./workbench-3d.js?v=" in html

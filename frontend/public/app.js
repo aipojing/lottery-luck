@@ -420,18 +420,53 @@ function currentModeLabel(mode = state.activeMode) {
   return MODE_LABELS[mode] || "稳财号";
 }
 
+let memoryClientId = "";
+
+function randomClientId() {
+  const cryptoApi = window.crypto;
+  if (typeof cryptoApi?.randomUUID === "function") return cryptoApi.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (typeof cryptoApi?.getRandomValues === "function") {
+    cryptoApi.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
+  return [
+    hex.slice(0, 4).join(""),
+    hex.slice(4, 6).join(""),
+    hex.slice(6, 8).join(""),
+    hex.slice(8, 10).join(""),
+    hex.slice(10, 16).join(""),
+  ].join("-");
+}
+
 function clientId() {
+  if (typeof window.LotteryProduct?.clientId === "function") {
+    return window.LotteryProduct.clientId();
+  }
+  if (memoryClientId) return memoryClientId;
   try {
     const existing = localStorage.getItem(CLIENT_ID_KEY);
-    if (existing) return existing;
-    const generated = window.crypto?.randomUUID
-      ? window.crypto.randomUUID()
-      : `client-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    localStorage.setItem(CLIENT_ID_KEY, generated);
-    return generated;
+    if (existing && existing !== "client-session") {
+      memoryClientId = existing;
+      return memoryClientId;
+    }
   } catch (error) {
-    return "client-session";
+    memoryClientId = randomClientId();
+    return memoryClientId;
   }
+  memoryClientId = randomClientId();
+  try {
+    localStorage.setItem(CLIENT_ID_KEY, memoryClientId);
+  } catch (error) {
+    // 存储不可用时只保留这次页面的内存标识。
+  }
+  return memoryClientId;
 }
 
 // ---- 按次起盘付费 ----

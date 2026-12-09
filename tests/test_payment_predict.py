@@ -73,6 +73,13 @@ def test_predict_without_paid_order_returns_402(paying, repo):
     assert detail["price_yuan"] == "1.00"
 
 
+def test_predict_rejects_shared_fallback_client_id(paying, repo):
+    response = _predict(paying, client_id="client-session")
+
+    assert response.status_code == 400
+    assert repo.available_prediction_credits("client-session") == 0
+
+
 def test_predict_without_client_id_returns_402(paying, repo):
     _paid_order(repo, "LLnoclient000000000000001")
     assert _predict(paying, client_id=None).status_code == 402

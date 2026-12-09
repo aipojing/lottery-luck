@@ -40,6 +40,7 @@ ORDER_SUBJECT = "数运合参 · 单次起盘"
 ORDER_TTL = timedelta(minutes=30)
 QUERY_MIN_INTERVAL = timedelta(seconds=3)
 CLIENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{8,96}$")
+RESERVED_CLIENT_IDS = frozenset({"client-session"})
 _PRICE_PATTERN = re.compile(r"^\d{1,9}$")
 _ENV_NAMES = (
     ENV_NOTIFY_BASE_URL,
@@ -121,9 +122,15 @@ def _required_url(environ: Mapping[str, str], name: str, *, https_only: bool) ->
 # ---------------------------------------------------------------- 工具
 
 
+def is_reserved_client_id(raw: str | None) -> bool:
+    return str(raw or "").strip() in RESERVED_CLIENT_IDS
+
+
 def valid_client_id(raw: str | None) -> str | None:
     value = str(raw or "").strip()
-    return value if CLIENT_ID_PATTERN.fullmatch(value) else None
+    if is_reserved_client_id(value) or not CLIENT_ID_PATTERN.fullmatch(value):
+        return None
+    return value
 
 
 def new_order_no(now: datetime) -> str:

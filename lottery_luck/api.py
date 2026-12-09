@@ -490,7 +490,10 @@ def admin_settings() -> dict[str, Any]:
 
 
 def _client_id(value: str | None) -> str:
-    return str(value or "").strip()[:96]
+    client_id = str(value or "").strip()[:96]
+    if payments.is_reserved_client_id(client_id):
+        raise HTTPException(status_code=400, detail="X-Lottery-Client-Id is required")
+    return client_id
 
 
 def require_commercial_routes() -> None:

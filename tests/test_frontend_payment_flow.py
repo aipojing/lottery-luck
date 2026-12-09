@@ -207,6 +207,40 @@ def test_blocked_session_storage_still_redirects_once(live_server_url, browser_p
     assert "支付订单创建失败" not in browser_page.locator("#paymentDialogHint").inner_text()
 
 
+def test_blocked_storage_gives_each_page_load_its_own_client_id(live_server_url, browser_page):
+    browser_page.add_init_script(
+        """
+        (() => {
+          const storage = window.localStorage;
+          const fail = () => { throw new Error("local storage disabled"); };
+          Object.defineProperty(storage, "getItem", { value: fail, configurable: true });
+          Object.defineProperty(storage, "setItem", { value: fail, configurable: true });
+          Object.defineProperty(storage, "removeItem", { value: fail, configurable: true });
+        })();
+        """
+    )
+
+    def read_ids():
+        browser_page.goto(live_server_url)
+        browser_page.wait_for_function(
+            "() => Boolean(window.LotteryProduct) && typeof clientId === 'function'"
+        )
+        return browser_page.evaluate(
+            """() => ({
+              page: clientId(),
+              product: window.LotteryProduct.clientId(),
+            })"""
+        )
+
+    first = read_ids()
+    second = read_ids()
+
+    assert first["page"] != "client-session"
+    assert first["page"] == first["product"]
+    assert second["page"] == second["product"]
+    assert first["page"] != second["page"]
+
+
 def test_cancel_keeps_form_and_does_not_create_order(live_server_url, browser_page):
     api = PaymentApi(browser_page, live_server_url)
     _open_home(browser_page, live_server_url)

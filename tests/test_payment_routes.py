@@ -174,6 +174,8 @@ def test_create_order_requires_valid_client_id(client):
     assert bad.status_code == 400
     short = client.post("/api/payments/orders", headers={"X-Lottery-Client-Id": "ab"})
     assert short.status_code == 400
+    shared = client.post("/api/payments/orders", headers={"X-Lottery-Client-Id": "client-session"})
+    assert shared.status_code == 400
 
 
 def test_create_order_is_rate_limited(client):

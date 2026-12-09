@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
+from .payments import is_reserved_client_id
 from .repository import (
     LotteryRepository,
     PlanDrawUnavailableError,
@@ -34,7 +35,7 @@ def get_repository() -> LotteryRepository:
 
 def _client_id(value: str | None) -> str:
     client_id = str(value or "").strip()[:96]
-    if not client_id:
+    if not client_id or is_reserved_client_id(client_id):
         raise HTTPException(status_code=400, detail="X-Lottery-Client-Id is required")
     return client_id
 

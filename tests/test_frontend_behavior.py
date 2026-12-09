@@ -2419,7 +2419,7 @@ def _wait_for_request_count(page, requests, count, timeout=5):
         page.wait_for_timeout(50)
 
 
-PRODUCT_CLIENT_URL = "/product-client.js?v=20260713-product-client-v2"
+PRODUCT_CLIENT_URL = "/product-client.js?v=20261209-client-id"
 
 
 def _load_product_client_page(page, live_server_url):
