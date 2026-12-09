@@ -74,6 +74,21 @@ describe("pay-per-prediction helpers", () => {
     expect(() => api.savePending("bad no", payload, session)).toThrow();
   });
 
+  it("returns null when session storage rejects the pending record", async () => {
+    const { api } = await loadPaymentModule();
+    const blocked = {
+      setItem() {
+        throw new Error("quota");
+      },
+      getItem() {
+        return null;
+      },
+      removeItem() {},
+    };
+
+    expect(api.savePending("LL20261208abcdef", { name: "张三" }, blocked, 1000)).toBeNull();
+  });
+
   it("ignores corrupted pending records", async () => {
     const { api, session } = await loadPaymentModule();
 

@@ -48,7 +48,12 @@
   function savePending(orderNo, payload, storage, now = Date.now()) {
     if (!isOrderNo(orderNo)) throw new Error("订单号无效");
     const record = { orderNo, payload: { ...payload }, savedAt: now };
-    sessionStore(storage).setItem(PENDING_STORAGE_KEY, JSON.stringify(record));
+    try {
+      sessionStore(storage).setItem(PENDING_STORAGE_KEY, JSON.stringify(record));
+    } catch (error) {
+      // 存不下待恢复表单时仍要继续去支付，避免同一下点击出多笔空订单。
+      return null;
+    }
     return record;
   }
 

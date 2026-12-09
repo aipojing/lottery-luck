@@ -183,6 +183,30 @@ def test_unconfirmed_payment_offers_recheck_and_repay(live_server_url, browser_p
     assert api.predict_bodies[0]["name"] == "付费用户"
 
 
+def test_blocked_session_storage_still_redirects_once(live_server_url, browser_page):
+    browser_page.add_init_script(
+        """
+        (() => {
+          const storage = window.sessionStorage;
+          const original = storage.setItem.bind(storage);
+          storage.setItem = (key, value) => {
+            if (key === "lotteryLuck.pendingPayment.v1") {
+              throw new Error("quota");
+            }
+            return original(key, value);
+          };
+        })();
+        """
+    )
+    api = PaymentApi(browser_page, live_server_url, order_status="pending")
+    _open_home(browser_page, live_server_url)
+
+    _submit_and_go_to_alipay(browser_page, api)
+
+    assert api.created_orders == 1
+    assert "支付订单创建失败" not in browser_page.locator("#paymentDialogHint").inner_text()
+
+
 def test_cancel_keeps_form_and_does_not_create_order(live_server_url, browser_page):
     api = PaymentApi(browser_page, live_server_url)
     _open_home(browser_page, live_server_url)

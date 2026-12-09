@@ -519,7 +519,11 @@ async function startPayment() {
     if (!window.LotteryPayment.isOrderNo(orderNo) || typeof result?.pay_url !== "string") {
       throw new Error("支付订单创建失败，请稍后重试。");
     }
-    window.LotteryPayment.savePending(orderNo, payload);
+    try {
+      window.LotteryPayment.savePending(orderNo, payload);
+    } catch (error) {
+      // 记不住表单也跳转；回跳地址里带订单号。
+    }
     window.location.assign(result.pay_url);
   } catch (error) {
     state.payment.busy = false;
