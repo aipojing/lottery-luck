@@ -245,6 +245,91 @@ def test_paid_predict_with_ai_switch_off_returns_503_and_keeps_the_credit(paying
     assert _status(repo, order_no) == "paid"
 
 
+def test_predict_rate_limit_returns_429_before_claiming_the_credit(paying, repo, monkeypatch):
+    monkeypatch.setattr(repo, "consume_write_limit", lambda **kwargs: False)
+    order_no = "LLrate0000000000000000001"
+    _paid_order(repo, order_no)
+
+    response = _predict(paying)
+
+    assert response.status_code == 429
+    assert response.json() == {"detail": "write rate limit exceeded"}
+    assert response.headers["retry-after"]
+    assert _status(repo, order_no) == "paid"
+
+
+def test_same_order_stops_calling_the_model_after_three_refunds(paying, repo, monkeypatch):
+    calls = []
+
+    class FailingProvider:
+        def __init__(self, *, api_key, strict_errors):
+            pass
+
+        def extract(self, context):
+            calls.append(context)
+            raise AiServiceUnavailableError("upstream unavailable")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", FailingProvider)
+    order_no = "LLretry000000000000000001"
+    _paid_order(repo, order_no)
+
+    for _ in range(3):
+        failed = _predict(paying)
+        assert failed.status_code == 502
+        assert _status(repo, order_no) == "paid"
+
+    blocked = _predict(paying)
+
+    assert blocked.status_code == 429
+    assert blocked.json()["detail"] == "这张订单的重试次数已用完，请稍后再试。"
+    assert blocked.headers["retry-after"]
+    assert _status(repo, order_no) == "paid"
+    assert len(calls) == 3
+
+
+def test_preview_without_payment_does_not_construct_the_model(monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "preview-should-not-be-used")
+    monkeypatch.delenv("LOTTERY_LUCK_PAYMENT_ENABLED", raising=False)
+
+    class BoomProvider:
+        def __init__(self, *, api_key, strict_errors):
+            raise AssertionError("preview must not construct the model client")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", BoomProvider)
+    response = TestClient(app).post("/api/predict", json=PREDICT_BODY)
+
+    assert response.status_code == 200
+    assert response.json()["personal_basis"]["ai_enabled"] is False
+
+
+def test_predict_limits_follow_payment_and_vercel_env(monkeypatch):
+    from lottery_luck.predict_guard import model_calls_allowed, predict_rate_limit_applies
+
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    monkeypatch.delenv("LOTTERY_LUCK_PAYMENT_ENABLED", raising=False)
+    assert predict_rate_limit_applies() is False
+    assert model_calls_allowed() is True
+
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    assert predict_rate_limit_applies() is True
+    assert model_calls_allowed() is False
+
+    monkeypatch.setenv("LOTTERY_LUCK_PAYMENT_ENABLED", "true")
+    assert model_calls_allowed() is True
+
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.delenv("LOTTERY_LUCK_PAYMENT_ENABLED", raising=False)
+    assert predict_rate_limit_applies() is True
+    assert model_calls_allowed() is True
+
+
 def test_unexpected_error_returns_the_credit(paying, repo, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("boom")

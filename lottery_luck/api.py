@@ -52,7 +52,14 @@ from .crawler import crawl_cwl_games
 from .config import PROJECT_ROOT, env_flag, quota_enabled
 from .data_health import build_data_health_report, build_public_freshness
 from . import payments
-from .predict_guard import ensure_paid_ai_available
+from .predict_guard import (
+    enforce_predict_rate_limit,
+    ensure_paid_ai_available,
+    model_calls_allowed,
+    predict_refund_exhausted,
+    refund_retry_exception,
+    take_predict_refund,
+)
 from .request_dates import require_query_date
 from .payment_routes import claim_paid_prediction, router as payment_router
 from .database import remote_database_enabled
@@ -393,6 +400,8 @@ def get_ai_provider() -> NullAiProvider | DeepSeekFlashProvider:
     """AI 只用服务端环境变量里的密钥；浏览器不再提供、也不会被转发任何密钥。"""
     if not env_flag("LOTTERY_LUCK_AI_ENABLED", True):
         return NullAiProvider("AI 已被配置开关关闭，使用中性特征。")
+    if not model_calls_allowed():
+        return NullAiProvider("AI 服务暂未开启，当前使用中性特征。")
     api_key = os.getenv(SERVER_DEEPSEEK_API_KEY_ENV, "").strip()
     if api_key:
         return DeepSeekFlashProvider(api_key=api_key, strict_errors=True)
@@ -787,6 +796,7 @@ def cron_crawl(
 @app.post("/api/predict")
 def predict(
     request: PredictRequest,
+    http_request: Request,
     repo: Annotated[LotteryRepository, Depends(get_repository)],
     ai_provider: Annotated[
         NullAiProvider | DeepSeekFlashProvider,
@@ -799,17 +809,20 @@ def predict(
 ) -> dict[str, Any]:
     ensure_paid_ai_available()
     client_id = _client_id(x_lottery_client_id)
+    enforce_predict_rate_limit(repo, http_request, client_id)
     use_quota = quota_enabled()
     quota_result = None
     quota_refunded = False
+    skip_refund = False
     paid_order_no: str | None = None
 
     def refund_consumed_quota() -> None:
         nonlocal quota_refunded
-        if quota_refunded:
+        if quota_refunded or skip_refund:
             return
         quota_refunded = True
-        payments.release_predict_credit(repo, paid_order_no)
+        if not paid_order_no or take_predict_refund(repo, paid_order_no):
+            payments.release_predict_credit(repo, paid_order_no)
         if not quota_result or not quota_result.get("allowed"):
             return
         try:
@@ -820,6 +833,10 @@ def predict(
     try:
         # 开启收费时先原子地消耗一笔已付未用订单；之后任何失败都会在下方退回。
         paid_order_no = claim_paid_prediction(repo, x_lottery_client_id)
+        if paid_order_no and predict_refund_exhausted(repo, paid_order_no):
+            skip_refund = True
+            payments.release_predict_credit(repo, paid_order_no)
+            raise refund_retry_exception()
         if use_quota and request.consume_quota and client_id:
             quota_result = repo.consume_prediction_quota(
                 client_id,

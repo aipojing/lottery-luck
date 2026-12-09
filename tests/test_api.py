@@ -2608,7 +2608,8 @@ def test_predict_refunds_quota_when_engine_returns_user_error(
         app.dependency_overrides.clear()
 
     assert response.status_code == 400
-    assert response.json() == {"detail": "unsupported input"}
+    assert response.json() == {"detail": "起盘资料没有通过校验。"}
+    assert "unsupported input" not in response.text
     assert remaining == 1
 
 
@@ -2679,7 +2680,8 @@ def test_predict_refund_failure_preserves_original_error_and_runs_once(monkeypat
         app.dependency_overrides.clear()
 
     assert response.status_code == 400
-    assert response.json() == {"detail": "engine failed"}
+    assert response.json() == {"detail": "起盘资料没有通过校验。"}
+    assert "engine failed" not in response.text
     assert calls["refund"] == 1
 
 
