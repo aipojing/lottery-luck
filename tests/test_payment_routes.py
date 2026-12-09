@@ -105,6 +105,7 @@ def test_payment_routes_are_hidden_when_disabled(monkeypatch, repo):
         headers = {"X-Lottery-Client-Id": CLIENT}
         assert plain.post("/api/payments/orders", headers=headers).status_code == 404
         assert plain.get("/api/payments/orders/LL000000000000", headers=headers).status_code == 404
+        assert plain.post("/api/payments/recover", json={"order_no": "LL000000000000"}, headers=headers).status_code == 404
         assert plain.post(NOTIFY_PATH, content="a=b").status_code == 404
         status = plain.get("/api/payments/status", headers=headers)
     finally:
@@ -296,6 +297,101 @@ def test_paid_order_is_not_queried_again(client, gateway):
     second = _get(client, order_no)
     assert second.json()["payment_confirmed"] == "paid"
     assert len(gateway.calls) == 1
+
+
+# ---------------------------------------------------------------- 凭订单号找回
+
+
+def _recover(client, order_no, suffix=None, client_id=OTHER_CLIENT):
+    body = {"order_no": order_no}
+    if suffix is not None:
+        body["trade_suffix"] = suffix
+    return client.post(
+        "/api/payments/recover",
+        json=body,
+        headers={"X-Lottery-Client-Id": client_id},
+    )
+
+
+def _pay(client, keys, order_no):
+    assert _notify(client, signed_notification(keys, out_trade_no=order_no)).text == "success"
+
+
+def test_recover_moves_unused_credit_to_the_current_browser(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    _pay(client, keys, order_no)
+
+    response = _recover(client, order_no)
+
+    assert response.status_code == 200
+    assert response.json()["order"]["status"] == "paid"
+    assert response.json()["available_credits"] == 1
+    assert response.json()["has_result"] is False
+    assert response.json()["order"]["order_no"] == order_no
+    assert "alipay_trade_no" not in response.json()["order"]
+    assert repo.available_prediction_credits(CLIENT) == 0
+    assert repo.available_prediction_credits(OTHER_CLIENT) == 1
+    assert repo.get_payment_order(order_no)["client_id"] == OTHER_CLIENT
+
+
+def test_recover_with_matching_trade_suffix(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    _pay(client, keys, order_no)
+    trade_no = repo.get_payment_order(order_no)["alipay_trade_no"]
+
+    response = _recover(client, order_no, suffix=trade_no[-4:])
+
+    assert response.status_code == 200
+    assert repo.get_payment_order(order_no)["client_id"] == OTHER_CLIENT
+
+
+def test_recover_unknown_pending_and_wrong_suffix_look_the_same(client, keys, repo):
+    paid_no = _create(client)["order"]["order_no"]
+    _pay(client, keys, paid_no)
+    pending_no = _create(client)["order"]["order_no"]
+
+    missing = _recover(client, "LL20260101000000abcdefabcd")
+    pending = _recover(client, pending_no)
+    wrong = _recover(client, paid_no, suffix="0000")
+
+    assert missing.status_code == pending.status_code == wrong.status_code == 404
+    assert missing.json() == pending.json() == wrong.json() == {"detail": "order not found"}
+    assert repo.get_payment_order(paid_no)["client_id"] == CLIENT
+    assert repo.get_payment_order(pending_no)["client_id"] == CLIENT
+
+
+def test_recover_moves_a_stored_result(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    _pay(client, keys, order_no)
+    assert repo.claim_prediction_credit(CLIENT) == order_no
+    payload = {"game_key": "ssq", "numbers": [1, 2, 3, 4, 5, 6], "special": [7]}
+    assert repo.save_prediction_result(order_no, CLIENT, payload)
+
+    response = _recover(client, order_no)
+
+    assert response.status_code == 200
+    assert response.json()["has_result"] is True
+    assert response.json()["order"]["status"] == "used"
+    assert response.json()["available_credits"] == 0
+    fetched = client.get(
+        f"/api/payments/orders/{order_no}/result",
+        headers={"X-Lottery-Client-Id": OTHER_CLIENT},
+    )
+    assert fetched.status_code == 200
+    assert fetched.json()["prediction"]["numbers"] == [1, 2, 3, 4, 5, 6]
+    assert client.get(
+        f"/api/payments/orders/{order_no}/result",
+        headers={"X-Lottery-Client-Id": CLIENT},
+    ).status_code == 404
+
+
+def test_recover_wrong_orders_are_rate_limited(client):
+    statuses = [
+        _recover(client, f"LL20260101000000{index:012d}").status_code
+        for index in range(9)
+    ]
+    assert statuses[:8] == [404] * 8
+    assert statuses[8] == 429
 
 
 # ---------------------------------------------------------------- 异步通知

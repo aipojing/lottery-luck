@@ -148,6 +148,28 @@ def return_url_for(base: str, order_no: str) -> str:
     return urlunsplit(parts._replace(query=urlencode([*query, (RETURN_ORDER_PARAM, order_no)])))
 
 
+def recover_order(
+    repo: Any,
+    order_no: str,
+    client_id: str,
+    trade_suffix: str,
+    now: datetime,
+) -> dict[str, Any] | None:
+    """凭订单号把已支付订单转到当前浏览器。任何不匹配都返回 None，避免暴露订单是否存在。"""
+    normalized = str(order_no or "").strip()
+    suffix = str(trade_suffix or "").strip()
+    if not alipay.ORDER_NO_PATTERN.fullmatch(normalized):
+        return None
+    if suffix and not re.fullmatch(r"\d{4,8}", suffix):
+        return None
+    return repo.rebind_payment_order(
+        order_no=normalized,
+        client_id=client_id,
+        trade_suffix=suffix,
+        now=now,
+    )
+
+
 def public_order(order: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "order_no": order["order_no"],

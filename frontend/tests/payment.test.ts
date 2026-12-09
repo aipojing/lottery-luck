@@ -175,6 +175,23 @@ describe("pay-per-prediction helpers", () => {
     expect(missing.status).toBe("missing");
   });
 
+  it("labels remaining credits and builds a recover request", async () => {
+    const { api } = await loadPaymentModule();
+
+    expect(api.creditLabel(2)).toBe("剩余起盘次数：2");
+    expect(api.creditLabel(0)).toBe("剩余起盘次数：0");
+    expect(api.creditLabel(-1)).toBe("剩余起盘次数：0");
+    expect(api.savedOrderNotice("LL20261208abcdef")).toContain("请保存");
+    expect(api.savedOrderNotice("bad")).toBe("");
+    expect(api.recoverRequest(" LL20261208abcdef ", "0001")).toEqual({
+      order_no: "LL20261208abcdef",
+      trade_suffix: "0001",
+    });
+    expect(api.recoverRequest("LL20261208abcdef", "")).toEqual({ order_no: "LL20261208abcdef" });
+    expect(api.recoverRequest("LL20261208abcdef", "12")).toBeNull();
+    expect(api.recoverRequest("nope", "")).toBeNull();
+  });
+
   it("offers a new payment only after Alipay says the order is unpaid", async () => {
     const { api } = await loadPaymentModule();
 

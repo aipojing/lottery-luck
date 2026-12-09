@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from pydantic import BaseModel
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 
@@ -171,6 +172,51 @@ def get_prediction_result(
     if stored is None or stored["client_id"] != client_id:
         raise HTTPException(status_code=404, detail="order not found")
     return {"order_no": order_no, "prediction": stored["payload"]}
+
+
+class RecoverPaymentRequest(BaseModel):
+    order_no: str = ""
+    trade_suffix: str = ""
+
+
+@router.post(
+    "/api/payments/recover",
+    dependencies=[Depends(require_payment_enabled)],
+)
+def recover_payment_order(
+    body: RecoverPaymentRequest,
+    request: Request,
+    repo: Repo,
+    response: Response,
+    x_lottery_client_id: ClientIdHeader = None,
+) -> dict[str, Any]:
+    """把已支付订单转到当前浏览器。找不到、未支付、尾号不对都返回同一个 404。"""
+    response.headers["Cache-Control"] = NO_STORE
+    client_id = _require_client_id(x_lottery_client_id)
+    try:
+        enforce_request_write_limits(repo, request, client_id=client_id, category="payment-recover")
+    except WriteRateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="write rate limit exceeded",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    recovered = payments.recover_order(
+        repo, body.order_no, client_id, body.trade_suffix, payments.utc_now()
+    )
+    if recovered is None:
+        raise HTTPException(status_code=404, detail="order not found")
+    stored = repo.get_prediction_result(recovered["order_no"])
+    has_result = bool(
+        stored is not None
+        and stored["client_id"] == client_id
+        and recovered["status"] == "used"
+    )
+    return {
+        "order": payments.public_order(recovered),
+        "available_credits": repo.available_prediction_credits(client_id),
+        "has_result": has_result,
+    }
 
 
 def _owned_order(repo: LotteryRepository, order_no: str, client_id: str) -> dict[str, Any]:

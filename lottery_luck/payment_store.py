@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -303,6 +304,64 @@ def find_prediction_result(connection: Any, order_no: str) -> dict[str, Any] | N
         ).fetchone()
 
     return _result_from_row(_with_table(connection, operation))
+
+
+def rebind_paid_order(
+    connection: Any,
+    *,
+    order_no: str,
+    client_id: str,
+    trade_suffix: str = "",
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """把已支付或已使用的订单转到当前浏览器。未支付、不存在、交易号尾号不对都返回 None。"""
+    order = find_order(connection, order_no)
+    if order is None or order["status"] not in {STATUS_PAID, STATUS_USED}:
+        return None
+    if not _trade_suffix_matches(order.get("alipay_trade_no"), trade_suffix):
+        return None
+    if not _move_order_owner(connection, order_no, client_id, now):
+        return None
+    return find_order(connection, order_no)
+
+
+def _trade_suffix_matches(trade_no: Any, trade_suffix: str) -> bool:
+    suffix = str(trade_suffix or "").strip()
+    if not suffix:
+        return True
+    if not re.fullmatch(r"\d{4,8}", suffix):
+        return False
+    return str(trade_no or "").endswith(suffix)
+
+
+def _move_order_owner(connection: Any, order_no: str, client_id: str, now: datetime | None) -> bool:
+    stamp = _iso(now)
+
+    def operation() -> bool:
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            cursor = connection.execute(
+                """
+                UPDATE payment_orders
+                SET client_id = ?, updated_at = ?
+                WHERE order_no = ? AND status IN ('paid', 'used')
+                """,
+                (client_id, stamp, order_no),
+            )
+            if int(cursor.rowcount) != 1:
+                connection.rollback()
+                return False
+            connection.execute(
+                "UPDATE prediction_results SET client_id = ? WHERE order_no = ?",
+                (client_id, order_no),
+            )
+            connection.commit()
+            return True
+        except Exception:
+            connection.rollback()
+            raise
+
+    return _with_table(connection, operation)
 
 
 def latest_prediction_order_no(connection: Any, client_id: str) -> str | None:

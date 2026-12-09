@@ -65,6 +65,34 @@
         </div>
       </dialog>
 
+      <dialog class="payment-dialog" id="recoverPaymentDialog" aria-labelledby="recoverPaymentTitle">
+        <form class="payment-dialog-body" id="recoverPaymentForm">
+          <div class="payment-dialog-head">
+            <div>
+              <p>按次起盘</p>
+              <h2 id="recoverPaymentTitle">凭订单号找回</h2>
+            </div>
+            <button class="text-action" id="closeRecoverPaymentButton" type="button">关闭</button>
+          </div>
+          <p class="payment-dialog-hint" id="recoverPaymentHint">
+            输入付款时保存的订单号。手边有支付宝交易号时，可再填后四位。
+          </p>
+          <label>
+            <span>订单号</span>
+            <input name="order_no" autocomplete="off" maxlength="64" required placeholder="例如：LL20261208123000abcdef" />
+          </label>
+          <label>
+            <span>交易号后四位（选填）</span>
+            <input name="trade_suffix" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="例如：0001" />
+          </label>
+          <p class="payment-dialog-hint" id="recoverPaymentFeedback" role="status"></p>
+          <div class="payment-dialog-actions">
+            <button class="text-action" id="cancelRecoverPaymentButton" type="button">取消</button>
+            <button class="primary-action small" type="submit">找回</button>
+          </div>
+        </form>
+      </dialog>
+
       <button
         class="history-quick-button"
         id="historyQuickButton"
@@ -224,6 +252,9 @@
             </button>
           </div>
         </fieldset>
+        <p class="payment-credit-note" id="paymentCreditNote" hidden></p>
+        <button class="text-action" id="openRecoverPaymentButton" type="button" hidden>凭订单号找回</button>
+        <p class="payment-order-notice" id="paymentOrderNotice" hidden></p>
         <button class="primary-action" type="submit" id="submitButton">
           <span>开始起盘</span>
           <span aria-hidden="true">→</span>
@@ -464,10 +495,10 @@
       </section>
     </dialog>
 
-    <script src="./payment.js?v=20261209-no-repay" defer></script>
+    <script src="./payment.js?v=20261209-recover" defer></script>
     <script src="./motion.js?v=20260712-cinematic-v1" defer></script>
     <script src="./product-client.js?v=20261209-client-id" defer></script>
     <script src="./paid-result.js?v=20261209-paid-result" defer></script>
-    <script src="./app.js?v=20261209-no-repay" defer></script>
+    <script src="./app.js?v=20261209-recover" defer></script>
   </body>
 </html>

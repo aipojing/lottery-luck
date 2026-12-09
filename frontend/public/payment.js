@@ -118,6 +118,25 @@
     };
   }
 
+  function creditLabel(credits) {
+    const count = Number(credits);
+    const shown = Number.isInteger(count) && count > 0 ? count : 0;
+    return `剩余起盘次数：${shown}`;
+  }
+
+  function savedOrderNotice(orderNo) {
+    if (!isOrderNo(orderNo)) return "";
+    return `订单号 ${orderNo}，请保存。换浏览器可凭订单号找回。`;
+  }
+
+  function recoverRequest(orderNo, tradeSuffix) {
+    const order = String(orderNo || "").trim();
+    const suffix = String(tradeSuffix || "").trim();
+    if (!isOrderNo(order)) return null;
+    if (suffix && !/^\d{4,8}$/.test(suffix)) return null;
+    return suffix ? { order_no: order, trade_suffix: suffix } : { order_no: order };
+  }
+
   function priceLabel(priceYuan) {
     if (!/^\d+\.\d{2}$/.test(priceYuan || "")) return "";
     return `¥${priceYuan.endsWith(".00") ? priceYuan.slice(0, -3) : priceYuan}`;
@@ -170,6 +189,9 @@
     normalizeStatus,
     needsPayment,
     priceLabel,
+    creditLabel,
+    savedOrderNotice,
+    recoverRequest,
     pollOrder,
     paymentFollowUp,
   });

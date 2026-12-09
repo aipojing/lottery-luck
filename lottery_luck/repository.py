@@ -405,6 +405,23 @@ class LotteryRepository:
         with self._connect() as connection:
             return payment_store.latest_prediction_order_no(connection, client_id)
 
+    def rebind_payment_order(
+        self,
+        *,
+        order_no: str,
+        client_id: str,
+        trade_suffix: str = "",
+        now: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            return payment_store.rebind_paid_order(
+                connection,
+                order_no=order_no,
+                client_id=client_id,
+                trade_suffix=trade_suffix,
+                now=now,
+            )
+
     def create_plan(self, client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self._connect() as connection:
             return plan_store.create_plan(connection, client_id, payload)

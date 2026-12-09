@@ -53,8 +53,12 @@ class PaymentApi:
         self.result_payload = None
         self.predict_bodies: list[dict] = []
         self.predict_status = 200
+        self.recover_bodies: list[dict] = []
+        self.recover_status = 200
+        self.recover_payload = None
         page.route(f"{base_url}/api/payments/status", self._status)
         page.route(f"{base_url}/api/payments/orders", self._create)
+        page.route(f"{base_url}/api/payments/recover", self._recover)
         page.route(f"{base_url}/api/payments/orders/*", self._order)
         page.route(f"{base_url}/api/payments/orders/*/result", self._result)
         page.route(f"{base_url}/api/predict", self._predict)
@@ -91,6 +95,26 @@ class PaymentApi:
         if self.payment_confirmed is not None:
             body["payment_confirmed"] = self.payment_confirmed
         _json(route, body)
+
+    def _recover(self, route):
+        self.recover_bodies.append(json.loads(route.request.post_data or "{}"))
+        if self.recover_status != 200:
+            _json(route, {"detail": "order not found"}, status=self.recover_status)
+            return
+        payload = self.recover_payload or {
+            "order": {
+                "order_no": ORDER_NO,
+                "status": "paid",
+                "amount_cents": 100,
+                "amount_yuan": "1.00",
+            },
+            "available_credits": 1,
+            "has_result": False,
+        }
+        credits = payload.get("available_credits")
+        if isinstance(credits, int):
+            self.status_payload = {**self.status_payload, "available_credits": credits}
+        _json(route, payload)
 
     def _predict(self, route):
         self.predict_bodies.append(json.loads(route.request.post_data or "{}"))
@@ -170,6 +194,8 @@ def test_prediction_without_credit_pays_then_resumes_automatically(live_server_u
     assert body["birth_hour"] == "辰"
     assert body["game_key"] == "ssq"
     assert "?" not in browser_page.url
+    assert ORDER_NO in browser_page.locator("#paymentOrderNotice").inner_text()
+    assert "请保存" in browser_page.locator("#paymentOrderNotice").inner_text()
     assert browser_page.evaluate(
         "() => sessionStorage.getItem('lotteryLuck.pendingPayment.v1')"
     ) is None
@@ -233,6 +259,8 @@ def test_return_in_another_browser_offers_recovery(live_server_url, browser_page
     assert browser_page.locator("#confirmPaymentButton").is_hidden()
     assert browser_page.locator("#recoverPaymentButton").is_visible()
     assert "重新支付" not in browser_page.locator("#paymentDialog").inner_text()
+    browser_page.locator("#recoverPaymentButton").click()
+    browser_page.wait_for_function("() => document.querySelector('#recoverPaymentDialog').open")
     assert api.created_orders == 1
     assert api.predict_bodies == []
 
@@ -299,6 +327,76 @@ def test_browser_back_queries_paid_order_before_a_new_payment(live_server_url, b
     assert len(api.predict_bodies) == 1
     assert api.predict_bodies[0]["name"] == "返回用户"
     assert "重新支付" not in browser_page.locator("#paymentDialog").inner_text()
+
+
+def test_home_shows_credits_and_recovers_an_order_in_a_new_browser(live_server_url, browser_page):
+    status = {**STATUS_UNPAID, "available_credits": 2}
+    api = PaymentApi(browser_page, live_server_url, status_payload=status)
+    _open_home(browser_page, live_server_url)
+
+    assert browser_page.locator("#paymentCreditNote").inner_text() == "剩余起盘次数：2"
+    browser_page.locator("#openRecoverPaymentButton").click()
+    browser_page.wait_for_function("() => document.querySelector('#recoverPaymentDialog').open")
+    browser_page.locator('#recoverPaymentForm input[name="order_no"]').fill(ORDER_NO)
+    browser_page.locator('#recoverPaymentForm input[name="trade_suffix"]').fill("0001")
+    browser_page.locator('#recoverPaymentForm button[type="submit"]').click()
+    browser_page.wait_for_function(
+        "() => document.querySelector('#paymentOrderNotice').textContent.includes('请保存')"
+    )
+
+    assert api.recover_bodies == [{"order_no": ORDER_NO, "trade_suffix": "0001"}]
+    assert ORDER_NO in browser_page.locator("#paymentOrderNotice").inner_text()
+    assert browser_page.locator("#paymentCreditNote").inner_text() == "剩余起盘次数：1"
+    assert "已找回未使用的起盘次数" in browser_page.locator("#generateFeedback").inner_text()
+
+    _fill_required_form(browser_page)
+    browser_page.locator("#submitButton").click()
+    _wait_for_landed_prediction(browser_page)
+    assert api.created_orders == 0
+    assert len(api.predict_bodies) == 1
+
+
+def test_recover_shows_a_stored_result(live_server_url, browser_page):
+    result = _prediction_payload("ssq", [3, 8, 13, 18, 23, 28], [6])
+    api = PaymentApi(browser_page, live_server_url)
+    api.result_payload = result
+    api.recover_payload = {
+        "order": {"order_no": ORDER_NO, "status": "used", "amount_cents": 100, "amount_yuan": "1.00"},
+        "available_credits": 0,
+        "has_result": True,
+    }
+    _open_home(browser_page, live_server_url)
+    browser_page.locator("#openRecoverPaymentButton").click()
+    browser_page.locator('#recoverPaymentForm input[name="order_no"]').fill(ORDER_NO)
+    browser_page.locator('#recoverPaymentForm button[type="submit"]').click()
+    browser_page.wait_for_function(
+        "() => document.querySelector('#generateFeedback').textContent.includes('已找回')"
+    )
+
+    assert "03" in browser_page.locator("#fortuneNumber").inner_text()
+    assert browser_page.locator("#predictionResults").is_visible()
+    assert api.predict_bodies == []
+    assert api.result_reads == 1
+
+
+def test_wrong_recover_order_does_not_reveal_whether_it_exists(live_server_url, browser_page):
+    api = PaymentApi(browser_page, live_server_url, status_payload={**STATUS_UNPAID, "available_credits": 0})
+    api.recover_status = 404
+    _open_home(browser_page, live_server_url)
+    browser_page.locator("#openRecoverPaymentButton").click()
+    browser_page.locator('#recoverPaymentForm input[name="order_no"]').fill("LL20260101000000abcdefabcd")
+    browser_page.locator('#recoverPaymentForm button[type="submit"]').click()
+    browser_page.wait_for_function(
+        "() => document.querySelector('#recoverPaymentFeedback').textContent.includes('没有找到')"
+    )
+
+    assert api.recover_bodies == [{"order_no": "LL20260101000000abcdefabcd"}]
+    assert browser_page.locator("#paymentCreditNote").inner_text() == "剩余起盘次数：0"
+    api.recover_status = 429
+    browser_page.locator('#recoverPaymentForm button[type="submit"]').click()
+    browser_page.wait_for_function(
+        "() => document.querySelector('#recoverPaymentFeedback').textContent.includes('尝试次数过多')"
+    )
 
 
 def test_blocked_session_storage_still_redirects_once(live_server_url, browser_page):

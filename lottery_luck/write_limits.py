@@ -17,6 +17,10 @@ PLAN_WINDOW_SECONDS = 86400
 PAYMENT_CLIENT_LIMIT = 20
 PAYMENT_NETWORK_LIMIT = 60
 PAYMENT_WINDOW_SECONDS = 3600
+# 凭订单号找回：错误订单号也计入，避免枚举。
+RECOVER_CLIENT_LIMIT = 8
+RECOVER_NETWORK_LIMIT = 20
+RECOVER_WINDOW_SECONDS = 3600
 
 CREATE_WRITE_LIMITS_SQL = """
 CREATE TABLE IF NOT EXISTS api_write_limits (
@@ -135,6 +139,10 @@ def enforce_request_write_limits(
         client_limit = PAYMENT_CLIENT_LIMIT
         network_limit = PAYMENT_NETWORK_LIMIT
         window_seconds = PAYMENT_WINDOW_SECONDS
+    elif category == "payment-recover":
+        client_limit = RECOVER_CLIENT_LIMIT
+        network_limit = RECOVER_NETWORK_LIMIT
+        window_seconds = RECOVER_WINDOW_SECONDS
     else:
         raise ValueError("unsupported write limit category")
 

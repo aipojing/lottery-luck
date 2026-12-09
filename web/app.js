@@ -388,6 +388,14 @@ const els = {
   recheckPaymentButton: document.querySelector("#recheckPaymentButton"),
   recoverPaymentButton: document.querySelector("#recoverPaymentButton"),
   confirmPaymentButton: document.querySelector("#confirmPaymentButton"),
+  paymentCreditNote: document.querySelector("#paymentCreditNote"),
+  openRecoverPaymentButton: document.querySelector("#openRecoverPaymentButton"),
+  paymentOrderNotice: document.querySelector("#paymentOrderNotice"),
+  recoverPaymentDialog: document.querySelector("#recoverPaymentDialog"),
+  recoverPaymentForm: document.querySelector("#recoverPaymentForm"),
+  recoverPaymentFeedback: document.querySelector("#recoverPaymentFeedback"),
+  closeRecoverPaymentButton: document.querySelector("#closeRecoverPaymentButton"),
+  cancelRecoverPaymentButton: document.querySelector("#cancelRecoverPaymentButton"),
 };
 
 function padNumber(value) {
@@ -514,7 +522,26 @@ async function loadPaymentStatus() {
   } catch (error) {
     state.payment.status = null;
   }
+  renderPaymentCredit(state.payment.status);
   return state.payment.status;
+}
+
+function renderPaymentCredit(status) {
+  const enabled = Boolean(status?.enabled);
+  if (els.paymentCreditNote) {
+    els.paymentCreditNote.hidden = !enabled;
+    els.paymentCreditNote.textContent = enabled
+      ? window.LotteryPayment.creditLabel(status.availableCredits)
+      : "";
+  }
+  if (els.openRecoverPaymentButton) els.openRecoverPaymentButton.hidden = !enabled;
+}
+
+function showSavedOrder(orderNo) {
+  const text = window.LotteryPayment?.savedOrderNotice(orderNo) || "";
+  if (!els.paymentOrderNotice || !text) return;
+  els.paymentOrderNotice.hidden = false;
+  els.paymentOrderNotice.textContent = text;
 }
 
 function paymentPriceLabel(priceYuan) {
@@ -667,6 +694,7 @@ function handlePollResult(orderNo, result) {
   const resumable = pending && pending.orderNo === orderNo ? pending : null;
   if (result.status === "paid") {
     window.LotteryPayment.clearPending();
+    showSavedOrder(orderNo);
     closePaymentDialog();
     if (!resumable) {
       setGenerateFeedback("支付已确认，填写资料后点击开始起盘即可使用本次起盘。");
@@ -678,6 +706,7 @@ function handlePollResult(orderNo, result) {
   }
   if (result.status === "used") {
     window.LotteryPayment.clearPending();
+    showSavedOrder(orderNo);
     closePaymentDialog();
     if (resumable) restorePendingForm(resumable.payload);
     setGenerateFeedback("这笔订单已经用于一次起盘。");
@@ -729,12 +758,80 @@ function resetAfterAbandonedPayment(event) {
   queryPendingOrder(orderNo);
 }
 
+function openRecoverPayment() {
+  if (state.payment.busy) return;
+  closePaymentDialog();
+  if (els.recoverPaymentFeedback) els.recoverPaymentFeedback.textContent = "";
+  const dialog = els.recoverPaymentDialog;
+  if (!dialog) return;
+  if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
+  else if (!dialog.open) dialog.setAttribute("open", "");
+}
+
+function closeRecoverPayment() {
+  const dialog = els.recoverPaymentDialog;
+  if (!dialog) return;
+  if (typeof dialog.close === "function") dialog.close();
+  else dialog.removeAttribute("open");
+}
+
+async function submitRecoverPayment(event) {
+  event.preventDefault();
+  const form = new FormData(els.recoverPaymentForm);
+  const request = window.LotteryPayment.recoverRequest(form.get("order_no"), form.get("trade_suffix"));
+  if (!request) {
+    if (els.recoverPaymentFeedback) {
+      els.recoverPaymentFeedback.textContent = "请填写付款时的订单号。交易号后四位只填数字。";
+    }
+    return;
+  }
+  try {
+    const result = await fetchJson("/api/payments/recover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    await finishRecoveredOrder(result);
+  } catch (error) {
+    if (!els.recoverPaymentFeedback) return;
+    els.recoverPaymentFeedback.textContent = error?.status === 429
+      ? "尝试次数过多，请稍后再试。"
+      : "没有找到可找回的订单。";
+  }
+}
+
+async function finishRecoveredOrder(result) {
+  const orderNo = result?.order?.order_no || "";
+  showSavedOrder(orderNo);
+  closeRecoverPayment();
+  await loadPaymentStatus();
+  if (!result?.has_result) {
+    setGenerateFeedback(result?.order?.status === "paid" ? "已找回未使用的起盘次数。" : "已找回这笔订单。");
+    return;
+  }
+  try {
+    const body = await fetchJson(`/api/payments/orders/${encodeURIComponent(orderNo)}/result`, {
+      cache: "no-store",
+    });
+    const normalized = normalizePredictionPayload(body?.prediction);
+    if (normalized?.numbers) renderPrediction(normalized);
+    setGenerateFeedback("已找回上次已支付的起盘结果。");
+  } catch (error) {
+    setGenerateFeedback("有一次已支付的起盘结果暂时取不回，请稍后刷新。", true);
+  }
+}
+
 function setupPaymentDialog() {
   window.addEventListener("pageshow", resetAfterAbandonedPayment);
   els.confirmPaymentButton?.addEventListener("click", startPayment);
   els.recheckPaymentButton?.addEventListener("click", () => {
     if (state.payment.orderNo) queryPendingOrder(state.payment.orderNo);
   });
+  els.recoverPaymentButton?.addEventListener("click", openRecoverPayment);
+  els.openRecoverPaymentButton?.addEventListener("click", openRecoverPayment);
+  els.recoverPaymentForm?.addEventListener("submit", submitRecoverPayment);
+  els.closeRecoverPaymentButton?.addEventListener("click", closeRecoverPayment);
+  els.cancelRecoverPaymentButton?.addEventListener("click", closeRecoverPayment);
   els.cancelPaymentButton?.addEventListener("click", closePaymentDialog);
   els.closePaymentDialogButton?.addEventListener("click", closePaymentDialog);
   els.paymentDialog?.addEventListener("cancel", (event) => {

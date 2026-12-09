@@ -307,6 +307,18 @@ button {
   color: #e7a187;
 }
 
+.payment-credit-note,
+.payment-order-notice {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.payment-order-notice {
+  color: var(--gold-pale);
+}
+
 .text-action.danger {
   color: #d99a84;
 }
