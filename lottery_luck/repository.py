@@ -309,6 +309,7 @@ class LotteryRepository:
         bucket_key: str,
         limit: int,
         window_seconds: int,
+        peek: bool = False,
     ) -> bool:
         with self._connect() as connection:
             return consume_write_limit(
@@ -317,6 +318,7 @@ class LotteryRepository:
                 bucket_key=bucket_key,
                 limit=limit,
                 window_seconds=window_seconds,
+                peek=peek,
             )
 
     def prune_product_events(self) -> int:

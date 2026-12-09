@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 from collections import Counter
-from itertools import combinations, product
+from itertools import combinations
 from typing import Any
 
+from .candidate_bounds import (
+    PUBLIC_ANALYSIS_WINDOW,
+    capped_combinations,
+    capped_product,
+    ratio_request_is_impossible,
+)
 from .clock import beijing_today
 from .rules import GAME_RULES, candidate_draw_dates, parse_numbers
 
@@ -249,41 +255,72 @@ def filter_candidates(
     conditions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     game = _require_game(game_key)
-    rule = GAME_RULES[game]
     parsed_draws = [_parse_draw(game, draw) for draw in draws]
     normalized = _normalize_conditions(conditions)
     hot_numbers = [row["number"] for row in _rank_counts(game, parsed_draws, "main", "hot", limit=20)]
     excluded = _recent_numbers(parsed_draws, normalized["exclude_recent"])
     ranked_pool = _ranked_candidate_pool(game, parsed_draws, excluded)
     omission_map = _full_omission(game, parsed_draws, "main")
+    candidates: list[dict[str, Any]] = []
+    if not ratio_request_is_impossible(game, normalized):
+        candidates = _matching_candidates(
+            game, parsed_draws, normalized, hot_numbers, ranked_pool, omission_map
+        )
+    return _filter_result(game, parsed_draws, normalized, hot_numbers, excluded, candidates)
 
+
+def _matching_candidates(
+    game: str,
+    parsed_draws: list[dict[str, Any]],
+    normalized: dict[str, Any],
+    hot_numbers: list[int],
+    ranked_pool: list[int],
+    omission_map: dict[int, int],
+) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     for main in _candidate_combinations(game, ranked_pool):
         main_list = list(main)
         if not _passes_conditions(main_list, hot_numbers, normalized, game, omission_map):
             continue
-        special = _select_candidate_special(game, parsed_draws, main_list)
-        candidates.append(
-            {
-                "main": main_list,
-                "special": special,
-                "score": _candidate_score(main_list, hot_numbers),
-                "sum": sum(main_list),
-                "odd_even": _ratio(main_list, "odd_even"),
-                "big_small": _ratio(main_list, "big_small", game),
-                "ac_value": _ac_value(main_list),
-                "prime_composite": _prime_composite_ratio(main_list),
-                "mod3": _mod3_ratio(main_list),
-                "zone": _zone_ratio(game, main_list),
-                "tail_pattern": _tail_pattern(main_list),
-                "omission_hits": _candidate_omission_hits(main_list, omission_map),
-                "max_consecutive_run": _max_consecutive_run(main_list),
-                "tags": _candidate_tags(game, main_list, hot_numbers),
-            }
-        )
+        candidates.append(_candidate_row(game, parsed_draws, main_list, hot_numbers, omission_map))
         if len(candidates) >= normalized["count"]:
             break
+    return candidates
 
+
+def _candidate_row(
+    game: str,
+    parsed_draws: list[dict[str, Any]],
+    main_list: list[int],
+    hot_numbers: list[int],
+    omission_map: dict[int, int],
+) -> dict[str, Any]:
+    return {
+        "main": main_list,
+        "special": _select_candidate_special(game, parsed_draws, main_list),
+        "score": _candidate_score(main_list, hot_numbers),
+        "sum": sum(main_list),
+        "odd_even": _ratio(main_list, "odd_even"),
+        "big_small": _ratio(main_list, "big_small", game),
+        "ac_value": _ac_value(main_list),
+        "prime_composite": _prime_composite_ratio(main_list),
+        "mod3": _mod3_ratio(main_list),
+        "zone": _zone_ratio(game, main_list),
+        "tail_pattern": _tail_pattern(main_list),
+        "omission_hits": _candidate_omission_hits(main_list, omission_map),
+        "max_consecutive_run": _max_consecutive_run(main_list),
+        "tags": _candidate_tags(game, main_list, hot_numbers),
+    }
+
+
+def _filter_result(
+    game: str,
+    parsed_draws: list[dict[str, Any]],
+    normalized: dict[str, Any],
+    hot_numbers: list[int],
+    excluded: set[int],
+    candidates: list[dict[str, Any]],
+) -> dict[str, Any]:
     return {
         "game_key": game,
         "conditions": normalized,
@@ -305,7 +342,7 @@ def backtest_strategy(
     game = _require_game(game_key)
     parsed_draws = [_parse_draw(game, draw) for draw in draws]
     request = request or {}
-    window = _bounded_int(request.get("window"), default=100, minimum=1, maximum=300)
+    window = _bounded_int(request.get("window"), default=100, minimum=1, maximum=PUBLIC_ANALYSIS_WINDOW)
     strategy = str(request.get("strategy") or "hot_omission_balance")
     test_count = min(window, max(0, len(parsed_draws) - 1))
     rows = []
@@ -363,7 +400,7 @@ def compare_backtest_strategies(
     if not strategies:
         strategies = ["hot_omission_balance", "cold_rebound", "hot_focus"]
 
-    window = _bounded_int(request.get("window"), default=100, minimum=1, maximum=300)
+    window = _bounded_int(request.get("window"), default=100, minimum=1, maximum=PUBLIC_ANALYSIS_WINDOW)
     rows = []
     for strategy in strategies:
         result = backtest_strategy(game, draws, {"strategy": strategy, "window": window})
@@ -900,18 +937,21 @@ def _candidate_combinations(game_key: str, pool: list[int]) -> list[tuple[int, .
     rule = GAME_RULES[game_key]
     if rule.allow_repeat:
         digits = pool[:10] if pool else list(rule.main_range)
-        return [tuple(values) for values in product(digits, repeat=rule.main_count)]
+        return capped_product(digits, rule.main_count)
     if game_key == "kl8":
-        result = []
-        source = pool or list(rule.main_range)
-        for offset in range(min(len(source), 80)):
-            wrapped = source[offset:] + source[:offset]
-            candidate = tuple(sorted(wrapped[: rule.main_count]))
-            if candidate not in result:
-                result.append(candidate)
-        return result
+        return _kl8_combinations(pool or list(rule.main_range), rule.main_count)
     pool_size = min(len(pool), 18)
-    return list(combinations(sorted(pool[:pool_size]), rule.main_count))
+    return capped_combinations(sorted(pool[:pool_size]), rule.main_count)
+
+
+def _kl8_combinations(source: list[int], main_count: int) -> list[tuple[int, ...]]:
+    result: list[tuple[int, ...]] = []
+    for offset in range(min(len(source), 80)):
+        wrapped = source[offset:] + source[:offset]
+        candidate = tuple(sorted(wrapped[:main_count]))
+        if candidate not in result:
+            result.append(candidate)
+    return result
 
 
 def _passes_conditions(

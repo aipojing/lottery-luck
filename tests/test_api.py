@@ -3165,6 +3165,43 @@ def test_strategy_compare_ranks_by_net_profit():
     assert nets == sorted(nets, reverse=True)
 
 
+def test_strategy_compare_rejects_window_above_the_public_maximum():
+    response = client.post(
+        "/api/strategy/ssq/compare",
+        json={"window": 300, "per_issue_count": 10, "conditions": {"odd_even": "9:9"}},
+    )
+
+    assert response.status_code == 422
+
+
+def test_number_pool_rejects_lists_longer_than_the_cap():
+    response = client.post(
+        "/api/number-pool/ssq/analyze",
+        json={"numbers": [{"main": [1, 2, 3, 4, 5, 6], "special": [7]}] * 31},
+    )
+
+    assert response.status_code == 422
+
+
+def test_filter_returns_429_when_the_analysis_rate_limit_is_exhausted():
+    class LimitedRepo:
+        def consume_write_limit(self, **kwargs):
+            return False
+
+        def recent_draws(self, game, limit=120):
+            raise AssertionError("rate limit must return before enumerating draws")
+
+    app.dependency_overrides[get_repository] = lambda: LimitedRepo()
+    try:
+        response = client.post("/api/filter/ssq", json={"odd_even": "3:3"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 429
+    assert response.json() == {"detail": "write rate limit exceeded"}
+    assert response.headers["retry-after"]
+
+
 def test_number_pool_endpoint_analyzes_user_numbers():
     response = client.post(
         "/api/number-pool/ssq/analyze",

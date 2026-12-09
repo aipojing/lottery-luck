@@ -40,6 +40,13 @@ from .analysis import (
     filter_candidates,
     normalize_window,
 )
+from .analysis_limits import limit_public_analysis
+from .candidate_bounds import (
+    MAX_POOL_ENTRIES,
+    MAX_POOL_MAIN,
+    MAX_POOL_SPECIAL,
+    PUBLIC_ANALYSIS_WINDOW,
+)
 from . import auto_update, scheduler
 from .crawler import crawl_cwl_games
 from .config import PROJECT_ROOT, env_flag, quota_enabled
@@ -251,38 +258,38 @@ class FilterRequest(BaseModel):
 
 class BacktestRequest(BaseModel):
     strategy: str = "hot_omission_balance"
-    window: int = 100
+    window: int = Field(default=100, ge=1, le=PUBLIC_ANALYSIS_WINDOW)
 
 
 class BacktestCompareRequest(BaseModel):
     strategies: list[str] = Field(
         default_factory=lambda: ["hot_omission_balance", "cold_rebound", "hot_focus"]
     )
-    window: int = 100
+    window: int = Field(default=100, ge=1, le=PUBLIC_ANALYSIS_WINDOW)
 
 
 class StrategyRequest(BaseModel):
     preset: str = "balanced"
     candidate_count: int = 5
-    window: int = 100
+    window: int = Field(default=100, ge=1, le=PUBLIC_ANALYSIS_WINDOW)
     per_issue_count: int = Field(default=1, ge=1, le=MAX_BACKTEST_PER_ISSUE_COUNT)
     conditions: dict[str, Any] = Field(default_factory=dict)
 
 
 class StrategyCompareRequest(BaseModel):
-    window: int = 100
+    window: int = Field(default=100, ge=1, le=PUBLIC_ANALYSIS_WINDOW)
     candidate_count: int = 1
     per_issue_count: int = Field(default=1, ge=1, le=MAX_BACKTEST_PER_ISSUE_COUNT)
     conditions: dict[str, Any] = Field(default_factory=dict)
 
 
 class PoolNumber(BaseModel):
-    main: list[int]
-    special: list[int] = []
+    main: list[int] = Field(max_length=MAX_POOL_MAIN)
+    special: list[int] = Field(default_factory=list, max_length=MAX_POOL_SPECIAL)
 
 
 class NumberPoolRequest(BaseModel):
-    numbers: list[PoolNumber]
+    numbers: list[PoolNumber] = Field(max_length=MAX_POOL_ENTRIES)
 
 
 class SportsCrawlRequest(BaseModel):
@@ -901,7 +908,7 @@ def _task_games(provider: str, games: list[str]) -> list[str]:
     return ["ssq", "3d", "kl8"] if provider == "cwl" else ["dlt", "pl3"]
 
 
-@app.post("/api/filter/{game_key}")
+@app.post("/api/filter/{game_key}", dependencies=[Depends(limit_public_analysis)])
 def filter_numbers(
     game_key: str,
     request: FilterRequest,
@@ -911,7 +918,7 @@ def filter_numbers(
     return filter_candidates(game, repo.recent_draws(game, limit=120), request.model_dump())
 
 
-@app.post("/api/backtest/{game_key}")
+@app.post("/api/backtest/{game_key}", dependencies=[Depends(limit_public_analysis)])
 def backtest(
     game_key: str,
     request: BacktestRequest,
@@ -921,7 +928,7 @@ def backtest(
     return backtest_strategy(game, repo.recent_draws(game, limit=max(request.window + 160, 220)), request.model_dump())
 
 
-@app.post("/api/backtest/{game_key}/compare")
+@app.post("/api/backtest/{game_key}/compare", dependencies=[Depends(limit_public_analysis)])
 def backtest_compare(
     game_key: str,
     request: BacktestCompareRequest,
@@ -935,7 +942,7 @@ def backtest_compare(
     )
 
 
-@app.post("/api/strategy/{game_key}/generate")
+@app.post("/api/strategy/{game_key}/generate", dependencies=[Depends(limit_public_analysis)])
 def strategy_generate(
     game_key: str,
     request: StrategyRequest,
@@ -949,7 +956,7 @@ def strategy_generate(
     )
 
 
-@app.post("/api/strategy/{game_key}/backtest")
+@app.post("/api/strategy/{game_key}/backtest", dependencies=[Depends(limit_public_analysis)])
 def strategy_backtest(
     game_key: str,
     request: StrategyRequest,
@@ -967,7 +974,7 @@ def strategy_backtest(
     )
 
 
-@app.post("/api/strategy/{game_key}/compare")
+@app.post("/api/strategy/{game_key}/compare", dependencies=[Depends(limit_public_analysis)])
 def strategy_compare(
     game_key: str,
     request: StrategyCompareRequest,
@@ -985,7 +992,7 @@ def strategy_compare(
     )
 
 
-@app.post("/api/number-pool/{game_key}/analyze")
+@app.post("/api/number-pool/{game_key}/analyze", dependencies=[Depends(limit_public_analysis)])
 def number_pool(
     game_key: str,
     request: NumberPoolRequest,

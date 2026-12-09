@@ -228,6 +228,52 @@ def test_filter_candidates_applies_professional_conditions():
         assert "tail_pattern" in candidate
 
 
+def test_impossible_ratio_returns_no_candidates_without_enumerating():
+    draws = [
+        {"issue": "001", "draw_date": "2026-06-06", "red_numbers": "01,02,03,04,05,06", "blue_number": "07"},
+    ]
+
+    payload = filter_candidates("ssq", draws, {"odd_even": "9:9", "count": 10})
+
+    assert payload["candidates"] == []
+    assert payload["conditions"]["odd_even"] == "9:9"
+    assert payload["basis"]["draw_count"] == 1
+
+
+def test_impossible_sum_and_mod3_ranges_return_no_candidates():
+    draws = [
+        {"issue": "001", "draw_date": "2026-06-06", "red_numbers": "01,02,03,04,05,06", "blue_number": "07"},
+    ]
+
+    inverted = filter_candidates("ssq", draws, {"sum_min": 200, "sum_max": 10})
+    mod3 = filter_candidates("ssq", draws, {"mod3": "9:9:9"})
+
+    assert inverted["candidates"] == []
+    assert mod3["candidates"] == []
+
+
+def test_repeat_game_enumeration_stops_at_the_cap():
+    from lottery_luck.analysis import _candidate_combinations
+    from lottery_luck.candidate_bounds import MAX_CANDIDATE_COMBINATIONS
+
+    assert len(_candidate_combinations("pl5", list(range(10)))) == MAX_CANDIDATE_COMBINATIONS
+    assert len(_candidate_combinations("3d", list(range(10)))) == 1000
+
+
+def test_backtest_window_is_clamped_to_the_public_maximum():
+    from lottery_luck.strategy import _normalize_strategy_request
+
+    draws = [
+        {"issue": "002", "draw_date": "2026-06-08", "red_numbers": "01,02,03,04,05,06", "blue_number": "07"},
+        {"issue": "001", "draw_date": "2026-06-06", "red_numbers": "10,11,12,13,14,15", "blue_number": "08"},
+    ]
+
+    compared = compare_backtest_strategies("ssq", draws, {"window": 300})
+
+    assert compared["window"] == 120
+    assert _normalize_strategy_request("ssq", {"window": 300})["window"] == 120
+
+
 def test_backtest_strategy_returns_historical_hit_summary():
     draws = [
         {"issue": "004", "draw_date": "2026-06-12", "red_numbers": "16,17,18,19,20,21", "blue_number": "01"},

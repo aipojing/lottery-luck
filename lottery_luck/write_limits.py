@@ -21,6 +21,20 @@ PAYMENT_WINDOW_SECONDS = 3600
 RECOVER_CLIENT_LIMIT = 8
 RECOVER_NETWORK_LIMIT = 20
 RECOVER_WINDOW_SECONDS = 3600
+# 筛选、回测、策略和号码池：每次都要扫历史组合，按小时封顶。
+ANALYSIS_CLIENT_LIMIT = 60
+ANALYSIS_NETWORK_LIMIT = 180
+ANALYSIS_WINDOW_SECONDS = 3600
+# 起盘会调用模型。本地未收费、也未标成 Vercel 环境时不计入，避免测试把额度打满。
+PREDICT_CLIENT_LIMIT = 30
+PREDICT_NETWORK_LIMIT = 80
+PREDICT_WINDOW_SECONDS = 3600
+# 同一张已付订单，一小时内最多退回 3 次，避免失败重试反复打模型。
+PREDICT_REFUND_LIMIT = 3
+PREDICT_REFUND_WINDOW_SECONDS = 3600
+# 管理口令猜错：同一网络一小时最多 8 次。计数在进程内，见 admin_auth。
+ADMIN_FAILURE_LIMIT = 8
+ADMIN_FAILURE_WINDOW_SECONDS = 3600
 
 CREATE_WRITE_LIMITS_SQL = """
 CREATE TABLE IF NOT EXISTS api_write_limits (
@@ -62,6 +76,7 @@ def consume_write_limit(
     limit: int,
     window_seconds: int,
     now: datetime | None = None,
+    peek: bool = False,
 ) -> bool:
     normalized_scope = str(scope or "").strip()[:64]
     normalized_key = str(bucket_key or "").strip()[:128]
@@ -84,6 +99,7 @@ def consume_write_limit(
             window_start=window_start,
             window_seconds=window_seconds,
             updated_at=updated_at,
+            peek=peek,
         )
     except sqlite3.OperationalError as exc:
         if "no such table" not in str(exc).lower():
@@ -99,6 +115,7 @@ def consume_write_limit(
             window_start=window_start,
             window_seconds=window_seconds,
             updated_at=updated_at,
+            peek=peek,
         )
 
 
@@ -143,6 +160,14 @@ def enforce_request_write_limits(
         client_limit = RECOVER_CLIENT_LIMIT
         network_limit = RECOVER_NETWORK_LIMIT
         window_seconds = RECOVER_WINDOW_SECONDS
+    elif category == "analysis":
+        client_limit = ANALYSIS_CLIENT_LIMIT
+        network_limit = ANALYSIS_NETWORK_LIMIT
+        window_seconds = ANALYSIS_WINDOW_SECONDS
+    elif category == "predict":
+        client_limit = PREDICT_CLIENT_LIMIT
+        network_limit = PREDICT_NETWORK_LIMIT
+        window_seconds = PREDICT_WINDOW_SECONDS
     else:
         raise ValueError("unsupported write limit category")
 
@@ -170,6 +195,7 @@ def _consume_existing_table(
     window_start: int,
     window_seconds: int,
     updated_at: str,
+    peek: bool = False,
 ) -> bool:
     connection.execute("BEGIN IMMEDIATE")
     try:
@@ -189,9 +215,9 @@ def _consume_existing_table(
             """,
             (scope, bucket_key, window_start - (window_seconds * 2)),
         )
-        if count >= limit:
+        if count >= limit or peek:
             connection.commit()
-            return False
+            return count < limit
         connection.execute(
             """
             INSERT INTO api_write_limits (
@@ -209,6 +235,10 @@ def _consume_existing_table(
         if getattr(connection, "in_transaction", False):
             connection.rollback()
         raise
+
+
+def request_network_key(request: Any) -> str:
+    return _network_bucket_key(request)
 
 
 def _network_bucket_key(request: Any) -> str:

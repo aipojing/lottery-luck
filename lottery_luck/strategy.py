@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 from .analysis import filter_candidates
+from .candidate_bounds import PUBLIC_ANALYSIS_WINDOW
 from .prize_check import grade_for, settle_entry
 from .rules import GAME_RULES, parse_numbers
 
@@ -316,7 +317,7 @@ def compare_strategy_presets(
     )
     return {
         "game_key": game,
-        "window": _bounded_int(request.get("window"), 100, 1, 300),
+        "window": _bounded_int(request.get("window"), 100, 1, PUBLIC_ANALYSIS_WINDOW),
         "strategies": rows,
         "disclaimer": "策略对比只说明历史样本表现，不代表未来结果。",
     }
@@ -344,7 +345,7 @@ def _normalize_strategy_request(game_key: str, request: dict[str, Any] | None) -
         "per_issue_count": _bounded_int(
             request.get("per_issue_count"), 1, 1, MAX_PER_ISSUE_COUNT
         ),
-        "window": _bounded_int(request.get("window"), 100, 1, 300),
+        "window": _bounded_int(request.get("window"), 100, 1, PUBLIC_ANALYSIS_WINDOW),
         "conditions": conditions,
         "custom_conditions": custom_conditions,
     }
