@@ -181,6 +181,28 @@ describe("pay-per-prediction helpers", () => {
     expect(api.creditLabel(2)).toBe("剩余起盘次数：2");
     expect(api.creditLabel(0)).toBe("剩余起盘次数：0");
     expect(api.creditLabel(-1)).toBe("剩余起盘次数：0");
+    expect(api.standingCreditNote({ priceYuan: "1.00", availableCredits: 2 })).toBe(
+      "每次起盘 ¥1。剩余起盘次数：2",
+    );
+    expect(api.paymentConfirmHint("1.00")).toContain("1 次起盘");
+    expect(api.paymentConfirmHint("1.00")).toContain("退回次数");
+    expect(api.paymentConfirmHint("1.00")).toContain("订单号");
+    expect(api.paidRunShouldStay(false, true)).toBe(false);
+    expect(api.paidRunShouldStay(true, false)).toBe(false);
+    expect(api.paidRunShouldStay(true, true)).toBe(true);
+    expect(api.paidRunShouldStay(true, undefined)).toBe(true);
+    const firstFailure = api.predictionFailureCopy({
+      status: 500,
+      paymentEnabled: true,
+      hadVisibleResults: false,
+    });
+    expect(firstFailure.text).toContain("本次未扣次数");
+    expect(firstFailure.text).not.toContain("上次结果");
+    const limited = api.predictionFailureCopy({ status: 429, hadVisibleResults: false });
+    expect(limited.text).toContain("操作太频繁");
+    expect(limited.text).not.toContain("上次结果");
+    const repeat = api.predictionFailureCopy({ status: 500, hadVisibleResults: true });
+    expect(repeat.text).toContain("上次结果");
     expect(api.savedOrderNotice("LL20261208abcdef")).toContain("请保存");
     expect(api.savedOrderNotice("bad")).toBe("");
     expect(api.recoverRequest(" LL20261208abcdef ", "0001")).toEqual({

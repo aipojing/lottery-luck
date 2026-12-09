@@ -306,6 +306,9 @@ const state = {
     checking: false,
     orderNo: "",
     payload: null,
+    followMode: "",
+    dismissed: false,
+    pollGeneration: 0,
   },
   planSave: {
     generation: 0,
@@ -389,6 +392,7 @@ const els = {
   recoverPaymentButton: document.querySelector("#recoverPaymentButton"),
   confirmPaymentButton: document.querySelector("#confirmPaymentButton"),
   paymentCreditNote: document.querySelector("#paymentCreditNote"),
+  pageRecheckButton: document.querySelector("#pageRecheckPaymentButton"),
   openRecoverPaymentButton: document.querySelector("#openRecoverPaymentButton"),
   paymentOrderNotice: document.querySelector("#paymentOrderNotice"),
   recoverPaymentDialog: document.querySelector("#recoverPaymentDialog"),
@@ -531,7 +535,7 @@ function renderPaymentCredit(status) {
   if (els.paymentCreditNote) {
     els.paymentCreditNote.hidden = !enabled;
     els.paymentCreditNote.textContent = enabled
-      ? window.LotteryPayment.creditLabel(status.availableCredits)
+      ? window.LotteryPayment.standingCreditNote(status)
       : "";
   }
   if (els.openRecoverPaymentButton) els.openRecoverPaymentButton.hidden = !enabled;
@@ -549,6 +553,7 @@ function paymentPriceLabel(priceYuan) {
 }
 
 function setPaymentDialog({ title, hint, isError = false, mode = "confirm" }) {
+  state.payment.followMode = mode;
   if (els.paymentDialogTitle && title) els.paymentDialogTitle.textContent = title;
   if (els.paymentDialogHint) {
     els.paymentDialogHint.textContent = hint;
@@ -566,6 +571,8 @@ function setPaymentDialog({ title, hint, isError = false, mode = "confirm" }) {
 
 function showPaymentDialog() {
   if (!els.paymentDialog) return;
+  state.payment.dismissed = false;
+  if (els.pageRecheckButton) els.pageRecheckButton.hidden = true;
   if (!els.paymentDialog.open && typeof els.paymentDialog.showModal === "function") {
     els.paymentDialog.showModal();
   } else if (!els.paymentDialog.open) {
@@ -573,13 +580,33 @@ function showPaymentDialog() {
   }
 }
 
-function closePaymentDialog() {
-  if (!els.paymentDialog || state.payment.busy) return;
+function closePaymentDialog(settled = false) {
+  if (!els.paymentDialog) return;
+  if (settled) state.payment.followMode = "done";
+  const isOpen = Boolean(els.paymentDialog.open) || els.paymentDialog.hasAttribute("open");
+  if (!isOpen) {
+    onPaymentDialogClosed();
+    return;
+  }
   if (typeof els.paymentDialog.close === "function") {
     els.paymentDialog.close();
   } else {
     els.paymentDialog.removeAttribute("open");
   }
+  onPaymentDialogClosed();
+}
+
+function onPaymentDialogClosed() {
+  const keepRecheck = state.payment.followMode === "checking" || state.payment.followMode === "recheck";
+  state.payment.dismissed = keepRecheck;
+  if (els.pageRecheckButton) {
+    els.pageRecheckButton.hidden = !(keepRecheck && state.payment.orderNo);
+  }
+}
+
+function nextPaymentPoll() {
+  state.payment.pollGeneration += 1;
+  return state.payment.pollGeneration;
 }
 
 function openPaymentConfirm(payload, priceYuan) {
@@ -587,7 +614,7 @@ function openPaymentConfirm(payload, priceYuan) {
   state.payment.payload = { ...payload, game_key: payload?.game_key || state.activeGame };
   setPaymentDialog({
     title: price ? `本次起盘需支付 ${price}` : "本次起盘需先支付",
-    hint: "支付由支付宝完成，付款后会自动返回本页并继续起盘。",
+    hint: window.LotteryPayment.paymentConfirmHint(priceYuan || state.payment.status?.priceYuan),
   });
   showPaymentDialog();
 }
@@ -649,11 +676,12 @@ function restorePendingForm(payload) {
 }
 
 async function checkReturnedOrder(orderNo) {
+  const generation = nextPaymentPoll();
   state.payment.orderNo = orderNo;
   state.payment.busy = true;
   setPaymentDialog({
     title: "正在确认支付结果",
-    hint: "正在向支付宝确认本次付款，请稍候，不要关闭页面。",
+    hint: "正在向支付宝确认本次付款，请稍候。可以先关闭，稍后点重新查询。",
     mode: "checking",
   });
   showPaymentDialog();
@@ -662,11 +690,13 @@ async function checkReturnedOrder(orderNo) {
       cache: "no-store",
     }),
   });
+  if (generation !== state.payment.pollGeneration) return;
   state.payment.busy = false;
   handlePollResult(orderNo, result);
 }
 
 async function queryPendingOrder(orderNo) {
+  const generation = nextPaymentPoll();
   state.payment.orderNo = orderNo;
   state.payment.busy = true;
   setPaymentDialog({
@@ -685,6 +715,7 @@ async function queryPendingOrder(orderNo) {
   } catch (error) {
     result = error?.status === 404 ? { status: "missing", error } : { status: "error", error };
   }
+  if (generation !== state.payment.pollGeneration) return;
   state.payment.busy = false;
   handlePollResult(orderNo, result);
 }
@@ -695,24 +726,32 @@ function handlePollResult(orderNo, result) {
   if (result.status === "paid") {
     window.LotteryPayment.clearPending();
     showSavedOrder(orderNo);
-    closePaymentDialog();
+    closePaymentDialog(true);
     if (!resumable) {
-      setGenerateFeedback("支付已确认，填写资料后点击开始起盘即可使用本次起盘。");
+      setGenerateFeedback("你已付款，补全资料后点开始起盘即可使用本次次数。");
       return;
     }
     restorePendingForm(resumable.payload);
-    if (validatePredictForm()) predict({ userInitiated: true });
+    if (!validatePredictForm()) {
+      setGenerateFeedback("你已付款，补全资料后点开始起盘即可使用本次次数。");
+      return;
+    }
+    predict({ userInitiated: true });
     return;
   }
   if (result.status === "used") {
     window.LotteryPayment.clearPending();
     showSavedOrder(orderNo);
-    closePaymentDialog();
+    closePaymentDialog(true);
     if (resumable) restorePendingForm(resumable.payload);
     setGenerateFeedback("这笔订单已经用于一次起盘。");
     return;
   }
   if (resumable) state.payment.payload = resumable.payload;
+  if (state.payment.dismissed) {
+    if (els.pageRecheckButton) els.pageRecheckButton.hidden = !state.payment.orderNo;
+    return;
+  }
   const followUp = window.LotteryPayment.paymentFollowUp(result);
   setPaymentDialog({
     title: followUp.title,
@@ -736,7 +775,8 @@ function resumePaymentReturn() {
 }
 
 function paidPredictionInFlight() {
-  return Boolean(state.payment.status?.enabled && state.predictionAbortController);
+  const enabled = state.payment.status ? state.payment.status.enabled : undefined;
+  return window.LotteryPayment.paidRunShouldStay(Boolean(state.predictionAbortController), enabled);
 }
 
 function resetAfterAbandonedPayment(event) {
@@ -832,10 +872,16 @@ function setupPaymentDialog() {
   els.recoverPaymentForm?.addEventListener("submit", submitRecoverPayment);
   els.closeRecoverPaymentButton?.addEventListener("click", closeRecoverPayment);
   els.cancelRecoverPaymentButton?.addEventListener("click", closeRecoverPayment);
-  els.cancelPaymentButton?.addEventListener("click", closePaymentDialog);
-  els.closePaymentDialogButton?.addEventListener("click", closePaymentDialog);
-  els.paymentDialog?.addEventListener("cancel", (event) => {
-    if (state.payment.busy) event.preventDefault();
+  els.pageRecheckButton?.addEventListener("click", () => {
+    if (state.payment.orderNo) queryPendingOrder(state.payment.orderNo);
+  });
+  els.cancelPaymentButton?.addEventListener("click", () => closePaymentDialog());
+  els.closePaymentDialogButton?.addEventListener("click", () => closePaymentDialog());
+  els.paymentDialog?.addEventListener("close", onPaymentDialogClosed);
+  window.addEventListener("beforeunload", (event) => {
+    if (!paidPredictionInFlight()) return;
+    event.preventDefault();
+    event.returnValue = "";
   });
   els.paymentDialog?.addEventListener("click", (event) => {
     if (event.target === els.paymentDialog) closePaymentDialog();
@@ -2207,7 +2253,23 @@ async function fetchJson(url, options = {}) {
     "X-Lottery-Client-Id": clientId(),
     ...(options.headers || {}),
   };
-  const response = await fetch(url, { ...options, headers });
+  const deadline = window.RequestDeadline?.start(options.signal);
+  const request = { ...options, headers };
+  delete request.signal;
+  if (deadline) request.signal = deadline.signal;
+  try {
+    const response = await fetch(url, request);
+    return await readFetchPayload(response);
+  } catch (error) {
+    const timeoutError = deadline?.timeoutError();
+    if (timeoutError) throw timeoutError;
+    throw error;
+  } finally {
+    deadline?.finish();
+  }
+}
+
+async function readFetchPayload(response) {
   const responseText = await response.text();
   let payload = null;
   if (responseText) {
@@ -2281,19 +2343,27 @@ function renderIdlePrediction() {
   setGenerateFeedback("");
 }
 
+function markFieldError(errorId, control, message) {
+  const node = document.getElementById(errorId);
+  if (node) {
+    node.hidden = !message;
+    node.textContent = message || "";
+  }
+  if (control) control.setAttribute("aria-invalid", message ? "true" : "false");
+}
+
 function validatePredictForm() {
-  if (!els.predictForm.reportValidity()) return false;
+  const trigger = els.predictForm.querySelector('[data-select-name="birth_hour"] .custom-select-trigger');
   const birthHour = String(
     els.predictForm.querySelector('input[name="birth_hour"]')?.value || "",
   ).trim();
-  if (!birthHour) {
-    setGenerateFeedback("请选择出生时辰后再开始起盘。", true);
-    els.predictForm
-      .querySelector('[data-select-name="birth_hour"] .custom-select-trigger')
-      ?.focus();
-    return false;
-  }
-  return true;
+  const hourMessage = birthHour ? "" : "请选择出生时辰。";
+  markFieldError("birthHourError", trigger, hourMessage);
+  if (!els.predictForm.reportValidity()) return false;
+  if (!hourMessage) return true;
+  setGenerateFeedback("请选择出生时辰后再开始起盘。", true);
+  trigger?.focus();
+  return false;
 }
 
 function formPayload() {
@@ -2565,7 +2635,10 @@ function saveFortuneHistory(payload, request, context = {}) {
     storage_state: "local",
     review: { status: "pending", summary: "等待开奖数据更新后复盘。" },
   };
-  writeFortuneHistory([record, ...readFortuneHistory()]);
+  const history = window.FortuneHistory
+    ? window.FortuneHistory.mergeFortuneHistory(readFortuneHistory(), [record])
+    : [record, ...readFortuneHistory()];
+  writeFortuneHistory(history);
   renderFortuneHistory();
   reviewFortuneHistory();
   return record;
@@ -2762,9 +2835,39 @@ async function reviewFortuneHistory() {
     }
   }
   if (changed) {
-    writeFortuneHistory(reviewed);
+    const merged = window.FortuneHistory
+      ? window.FortuneHistory.mergeFortuneHistory(readFortuneHistory(), reviewed)
+      : reviewed;
+    writeFortuneHistory(merged);
     renderFortuneHistory();
   }
+}
+
+function onCustomSelectKey(event, ctx) {
+  const key = event.key;
+  if (!["ArrowDown", "ArrowUp", "Enter", " "].includes(key)) return;
+  event.preventDefault();
+  const open = ctx.select.classList.contains("open");
+  if ((key === "Enter" || key === " ") && open) {
+    const active = ctx.options.find((item) => item.classList.contains("active")) || ctx.options[0];
+    active?.click();
+    return;
+  }
+  if (key === "Enter" || key === " ") {
+    ctx.trigger.click();
+    return;
+  }
+  if (!open) ctx.trigger.click();
+  const current = ctx.options.findIndex((item) => item.classList.contains("active"));
+  const start = current < 0 ? 0 : current;
+  const next = key === "ArrowUp"
+    ? Math.max(0, start - (current < 0 ? 0 : 1))
+    : Math.min(ctx.options.length - 1, start + (current < 0 ? 0 : 1));
+  ctx.options.forEach((item, index) => {
+    const selected = index === next;
+    item.classList.toggle("active", selected);
+    item.setAttribute("aria-selected", String(selected));
+  });
 }
 
 function setupCustomSelects() {
@@ -2809,9 +2912,14 @@ function setupCustomSelects() {
         option.setAttribute("aria-selected", "true");
         if (input) input.value = option.dataset.value || "";
         if (triggerText) triggerText.textContent = option.textContent.trim();
+        if (fieldName === "birth_hour") markFieldError("birthHourError", trigger, "");
         closeAll();
         trigger?.focus();
       });
+    });
+
+    trigger?.addEventListener("keydown", (event) => {
+      onCustomSelectKey(event, { select, options, trigger });
     });
   });
 
@@ -2903,14 +3011,15 @@ async function predict({ userInitiated = false } = {}) {
       els.predictionResults.classList.remove("is-generating");
       els.predictionResults.hidden = !requestContext.hadVisibleResults;
     }
-    if (error?.code === "PAYMENT_REQUIRED") {
-      setGenerateFeedback("本次起盘需先完成支付，已保留当前资料。", true);
-      openPaymentConfirm(requestPayload, error.detail?.price_yuan);
-    } else if (["AI_SERVICE_UNAVAILABLE", "AI_RESPONSE_INVALID"].includes(error?.code)) {
-      setGenerateFeedback(`${error.message} 已保留当前资料和上次结果。`, true);
-    } else {
-      setGenerateFeedback("起盘失败，请稍后重试。已保留当前资料和上次结果。", true);
-    }
+    const failure = window.LotteryPayment.predictionFailureCopy({
+      code: error?.code,
+      message: error?.message,
+      status: error?.status,
+      hadVisibleResults: requestContext.hadVisibleResults,
+      paymentEnabled: Boolean(state.payment.status?.enabled),
+    });
+    setGenerateFeedback(failure.text, true);
+    if (failure.openPayment) openPaymentConfirm(requestPayload, error.detail?.price_yuan);
   } finally {
     if (state.predictionAbortController === abortController) {
       state.predictionAbortController = null;

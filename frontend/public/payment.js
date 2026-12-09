@@ -151,6 +151,40 @@
     return `¥${priceYuan.endsWith(".00") ? priceYuan.slice(0, -3) : priceYuan}`;
   }
 
+  function standingCreditNote(status) {
+    const credits = creditLabel(status?.availableCredits);
+    const price = priceLabel(status?.priceYuan || "");
+    return price ? `每次起盘 ${price}。${credits}` : credits;
+  }
+
+  function paymentConfirmHint(priceYuan) {
+    const price = priceLabel(priceYuan || "");
+    const amount = price ? `${price} = 1 次起盘` : "所示金额 = 1 次起盘";
+    return `${amount}。起盘失败会自动退回次数，可再次起盘。付款后如果没有自动返回，请回到这个页面点重新查询，并保存订单号。`;
+  }
+
+  function paidRunShouldStay(hasController, enabled) {
+    if (!hasController) return false;
+    return enabled !== false;
+  }
+
+  function predictionFailureCopy(input = {}) {
+    if (input.code === "PAYMENT_REQUIRED") {
+      return { text: "本次起盘需先完成支付，已保留当前资料。", openPayment: true };
+    }
+    const kept = input.hadVisibleResults ? "已保留当前资料和上次结果。" : "已保留当前资料。";
+    const refund = input.paymentEnabled ? "本次未扣次数，可直接重试。" : "";
+    const lead = input.status === 429
+      ? "操作太频繁，请稍后再试。"
+      : (input.code === "AI_SERVICE_UNAVAILABLE" || input.code === "AI_RESPONSE_INVALID"
+        ? String(input.message || "起盘失败，请稍后重试。")
+        : "起盘失败，请稍后重试。");
+    return {
+      text: `${lead} ${refund}${kept}`.replace(/\s+/g, " ").trim(),
+      openPayment: false,
+    };
+  }
+
   function defaultSleep(ms) {
     return new Promise((resolve) => global.setTimeout(resolve, ms));
   }
@@ -200,6 +234,10 @@
     normalizeStatus,
     needsPayment,
     priceLabel,
+    standingCreditNote,
+    paymentConfirmHint,
+    paidRunShouldStay,
+    predictionFailureCopy,
     creditLabel,
     savedOrderNotice,
     recoverRequest,

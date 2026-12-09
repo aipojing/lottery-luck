@@ -2244,6 +2244,34 @@ def test_predict_missing_required_field_returns_422():
     assert response.status_code == 422
 
 
+def test_predict_rejects_overlong_name_and_city():
+    too_long_name = client.post(
+        "/api/predict",
+        json={
+            "game_key": "ssq",
+            "name": "名" * 33,
+            "birth_date": "1990-05-17",
+            "birth_hour": "午",
+            "birth_place": "杭州",
+            "current_city": "上海",
+        },
+    )
+    too_long_city = client.post(
+        "/api/predict",
+        json={
+            "game_key": "ssq",
+            "name": "张三",
+            "birth_date": "1990-05-17",
+            "birth_hour": "午",
+            "birth_place": "杭" * 41,
+            "current_city": "上海",
+        },
+    )
+
+    assert too_long_name.status_code == 422
+    assert too_long_city.status_code == 422
+
+
 def test_predict_blank_name_returns_422():
     response = client.post(
         "/api/predict",

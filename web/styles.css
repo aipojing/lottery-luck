@@ -307,6 +307,18 @@ button {
   color: #e7a187;
 }
 
+.field-error {
+  display: block;
+  margin-top: 4px;
+  color: #e7a187;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.field-error[hidden] {
+  display: none;
+}
+
 .payment-credit-note,
 .payment-order-notice {
   margin: 0;

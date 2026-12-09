@@ -205,13 +205,13 @@ async def product_events_validation_error_handler(
 
 class PredictRequest(BaseModel):
     game_key: Literal["ssq", "3d", "qlc", "kl8", "dlt", "pl3", "pl5"]
-    name: str = Field(min_length=1)
+    name: str = Field(min_length=1, max_length=32)
     birth_date: date
     calendar_type: Literal["solar", "lunar"] = "solar"
     fortune_mode: Literal["steady", "windfall", "guard"] = "steady"
-    birth_hour: str = "unknown"
-    birth_place: str = ""
-    current_city: str = ""
+    birth_hour: str = Field(default="unknown", max_length=16)
+    birth_place: str = Field(default="", max_length=40)
+    current_city: str = Field(default="", max_length=40)
     consume_quota: bool = False
 
     @field_validator("name", "birth_hour", "birth_place", "current_city", mode="before")

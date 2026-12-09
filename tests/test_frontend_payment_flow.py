@@ -223,7 +223,7 @@ def test_unconfirmed_payment_offers_recheck_and_repay(live_server_url, browser_p
     assert api.predict_bodies == []
     assert api.created_orders == 1
 
-    browser_page.locator("#cancelPaymentButton").click()
+    browser_page.locator("#closePaymentDialogButton").click()
     browser_page.locator("#submitButton").click()
     browser_page.wait_for_function(
         "() => document.querySelector('#paymentDialog').open"
@@ -334,7 +334,8 @@ def test_home_shows_credits_and_recovers_an_order_in_a_new_browser(live_server_u
     api = PaymentApi(browser_page, live_server_url, status_payload=status)
     _open_home(browser_page, live_server_url)
 
-    assert browser_page.locator("#paymentCreditNote").inner_text() == "剩余起盘次数：2"
+    assert "每次起盘 ¥1" in browser_page.locator("#paymentCreditNote").inner_text()
+    assert "剩余起盘次数：2" in browser_page.locator("#paymentCreditNote").inner_text()
     browser_page.locator("#openRecoverPaymentButton").click()
     browser_page.wait_for_function("() => document.querySelector('#recoverPaymentDialog').open")
     browser_page.locator('#recoverPaymentForm input[name="order_no"]').fill(ORDER_NO)
@@ -346,7 +347,7 @@ def test_home_shows_credits_and_recovers_an_order_in_a_new_browser(live_server_u
 
     assert api.recover_bodies == [{"order_no": ORDER_NO, "trade_suffix": "0001"}]
     assert ORDER_NO in browser_page.locator("#paymentOrderNotice").inner_text()
-    assert browser_page.locator("#paymentCreditNote").inner_text() == "剩余起盘次数：1"
+    assert "剩余起盘次数：1" in browser_page.locator("#paymentCreditNote").inner_text()
     assert "已找回未使用的起盘次数" in browser_page.locator("#generateFeedback").inner_text()
 
     _fill_required_form(browser_page)
@@ -391,7 +392,7 @@ def test_wrong_recover_order_does_not_reveal_whether_it_exists(live_server_url, 
     )
 
     assert api.recover_bodies == [{"order_no": "LL20260101000000abcdefabcd"}]
-    assert browser_page.locator("#paymentCreditNote").inner_text() == "剩余起盘次数：0"
+    assert "剩余起盘次数：0" in browser_page.locator("#paymentCreditNote").inner_text()
     api.recover_status = 429
     browser_page.locator('#recoverPaymentForm button[type="submit"]').click()
     browser_page.wait_for_function(
@@ -508,7 +509,12 @@ def test_cancel_keeps_form_and_does_not_create_order(live_server_url, browser_pa
 
     browser_page.locator("#submitButton").click()
     browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
-    browser_page.locator("#cancelPaymentButton").click()
+    hint = browser_page.locator("#paymentDialogHint").inner_text()
+    assert "1 次起盘" in hint
+    assert "退回" in hint
+    assert "订单号" in hint
+    assert browser_page.locator("#cancelPaymentButton").count() == 0
+    browser_page.locator("#closePaymentDialogButton").click()
 
     assert not browser_page.evaluate("() => document.querySelector('#paymentDialog').open")
     assert api.created_orders == 0
@@ -606,3 +612,81 @@ def test_unknown_payment_status_is_resolved_before_any_ritual(live_server_url, b
 
     browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
     assert api.predict_bodies == []
+
+
+def test_missing_birth_hour_shows_a_field_error(live_server_url, browser_page):
+    PaymentApi(browser_page, live_server_url)
+    _open_home(browser_page, live_server_url)
+    browser_page.locator('input[name="name"]').fill("测试用户")
+    browser_page.locator('input[name="birth_date"]').fill("1990-01-01")
+    browser_page.locator('input[name="birth_place"]').fill("杭州")
+    browser_page.locator('input[name="current_city"]').fill("上海")
+
+    browser_page.locator("#submitButton").click()
+
+    assert "请选择出生时辰" in browser_page.locator("#birthHourError").inner_text()
+    assert browser_page.locator("#birthHourError").is_visible()
+    trigger = browser_page.locator('[data-select-name="birth_hour"] .custom-select-trigger')
+    trigger.focus()
+    browser_page.keyboard.press("ArrowDown")
+    browser_page.keyboard.press("Enter")
+    assert browser_page.locator('input[name="birth_hour"]').input_value() == "unknown"
+    assert browser_page.locator('input[name="birth_place"]').get_attribute("placeholder") == "例如：杭州"
+    assert browser_page.locator('input[name="name"]').get_attribute("maxlength") == "32"
+
+
+def test_checking_dialog_can_close_and_keeps_recheck(live_server_url, browser_page):
+    api = PaymentApi(browser_page, live_server_url, order_status="pending")
+    _open_home(browser_page, live_server_url)
+    _submit_and_go_to_alipay(browser_page, api)
+
+    browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
+    browser_page.locator("#closePaymentDialogButton").click()
+    assert not browser_page.evaluate("() => document.querySelector('#paymentDialog').open")
+    assert browser_page.locator("#pageRecheckPaymentButton").is_visible()
+
+    api.order_status = "paid"
+    browser_page.locator("#pageRecheckPaymentButton").click()
+    _wait_for_landed_prediction(browser_page)
+    assert len(api.predict_bodies) == 1
+
+
+def test_paid_prediction_warns_before_leaving(live_server_url, browser_page):
+    PaymentApi(browser_page, live_server_url)
+    _open_home(browser_page, live_server_url)
+    blocked = browser_page.evaluate(
+        """() => {
+          state.predictionAbortController = new AbortController();
+          state.payment.status = { enabled: true, priceYuan: "1.00", availableCredits: 1 };
+          const leaving = new Event("beforeunload", { cancelable: true });
+          window.dispatchEvent(leaving);
+          const paidBlocked = leaving.defaultPrevented;
+          state.payment.status = { enabled: false, priceYuan: "1.00", availableCredits: 0 };
+          const freeLeave = new Event("beforeunload", { cancelable: true });
+          window.dispatchEvent(freeLeave);
+          state.predictionAbortController = null;
+          state.payment.status = null;
+          const unknownLeave = new Event("beforeunload", { cancelable: true });
+          window.dispatchEvent(unknownLeave);
+          state.predictionAbortController = new AbortController();
+          const unknownBlocked = new Event("beforeunload", { cancelable: true });
+          window.dispatchEvent(unknownBlocked);
+          state.predictionAbortController = null;
+          return {
+            paidBlocked,
+            freeLeave: freeLeave.defaultPrevented,
+            idle: unknownLeave.defaultPrevented,
+            unknownBlocked: unknownBlocked.defaultPrevented,
+          };
+        }"""
+    )
+    assert blocked["paidBlocked"] is True
+    assert blocked["freeLeave"] is False
+    assert blocked["idle"] is False
+    assert blocked["unknownBlocked"] is True
+
+
+def test_favicon_is_served(live_server_url, browser_page):
+    response = browser_page.request.get(f"{live_server_url}/favicon.ico")
+    assert response.status == 200
+    assert len(response.body()) > 0

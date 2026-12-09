@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>数运合参 · 玄金私享盘</title>
-    <link rel="icon" href="./assets/black-gold-stone.png" type="image/png" />
-    <link rel="stylesheet" href="./styles.css?v=20261208-pay-per-predict-v1" />
+    <link rel="icon" href="./favicon.ico" sizes="32x32" />
+    <link rel="stylesheet" href="./styles.css?v=20261209-ux" />
     <link rel="stylesheet" href="./motion.css?v=20260712-cinematic-v1" />
   </head>
   <body class="home-page">
@@ -52,10 +52,9 @@
             <button class="text-action" id="closePaymentDialogButton" type="button">关闭</button>
           </div>
           <p class="payment-dialog-hint" id="paymentDialogHint" role="status">
-            支付由支付宝完成，付款后会自动返回本页并继续起盘。
+            所示金额 = 1 次起盘。起盘失败会自动退回次数，可再次起盘。付款后如果没有自动返回，请回到这个页面点重新查询，并保存订单号。
           </p>
           <div class="payment-dialog-actions">
-            <button class="text-action" id="cancelPaymentButton" type="button">取消</button>
             <span class="payment-dialog-buttons">
               <button class="text-action" id="recheckPaymentButton" type="button" hidden>重新查询</button>
               <button class="text-action" id="recoverPaymentButton" type="button" hidden>凭订单号找回</button>
@@ -165,11 +164,12 @@
           <div class="recent-profile-list" id="recentProfileList"></div>
         </section>
         <label>
-          <span>姓名</span>
-          <input name="name" autocomplete="name" required />
+          <span id="nameFieldLabel">姓名</span>
+          <input name="name" autocomplete="name" required maxlength="32" placeholder="例如：张三" aria-describedby="nameFieldError" />
+          <small class="field-error" id="nameFieldError" hidden></small>
         </label>
         <label>
-          <span>历法</span>
+          <span id="calendarTypeLabel">历法</span>
           <input type="hidden" name="calendar_type" value="solar" />
           <div class="custom-select" data-select-name="calendar_type">
             <button
@@ -177,6 +177,7 @@
               type="button"
               aria-haspopup="listbox"
               aria-expanded="false"
+              aria-labelledby="calendarTypeLabel"
             >
               <span>阳历</span>
               <span aria-hidden="true">▾</span>
@@ -196,7 +197,7 @@
           <input name="birth_date" type="date" required />
         </label>
         <label>
-          <span>时辰</span>
+          <span id="birthHourLabel">时辰</span>
           <input type="hidden" name="birth_hour" value="" />
           <div class="custom-select" data-select-name="birth_hour">
             <button
@@ -205,6 +206,9 @@
               aria-haspopup="listbox"
               aria-expanded="false"
               aria-required="true"
+              aria-labelledby="birthHourLabel"
+              aria-describedby="birthHourError"
+              aria-invalid="false"
             >
               <span>请选择出生时辰</span>
               <span aria-hidden="true">▾</span>
@@ -225,14 +229,17 @@
               <button class="custom-select-option" type="button" role="option" data-value="亥">亥时 21:00-23:00</button>
             </div>
           </div>
+          <small class="field-error" id="birthHourError" hidden></small>
         </label>
         <label>
-          <span>出生地</span>
-          <input name="birth_place" autocomplete="address-level2" required />
+          <span id="birthPlaceLabel">出生地</span>
+          <input name="birth_place" autocomplete="address-level2" required maxlength="40" placeholder="例如：杭州" aria-describedby="birthPlaceError" />
+          <small class="field-error" id="birthPlaceError" hidden></small>
         </label>
         <label>
-          <span>当前城市</span>
-          <input name="current_city" autocomplete="address-level2" required />
+          <span id="currentCityLabel">当前城市</span>
+          <input name="current_city" autocomplete="address-level2" required maxlength="40" placeholder="例如：上海" aria-describedby="currentCityError" />
+          <small class="field-error" id="currentCityError" hidden></small>
         </label>
         <fieldset class="mode-selector" aria-label="生成模式">
           <legend>生成模式</legend>
@@ -255,6 +262,7 @@
         <p class="payment-credit-note" id="paymentCreditNote" hidden></p>
         <button class="text-action" id="openRecoverPaymentButton" type="button" hidden>凭订单号找回</button>
         <p class="payment-order-notice" id="paymentOrderNotice" hidden></p>
+        <button class="text-action" id="pageRecheckPaymentButton" type="button" hidden>重新查询</button>
         <button class="primary-action" type="submit" id="submitButton">
           <span>开始起盘</span>
           <span aria-hidden="true">→</span>
@@ -495,10 +503,12 @@
       </section>
     </dialog>
 
-    <script src="./payment.js?v=20261209-reconcile" defer></script>
+    <script src="./request-deadline.js?v=20261209-ux" defer></script>
+    <script src="./fortune-history.js?v=20261209-ux" defer></script>
+    <script src="./payment.js?v=20261209-ux" defer></script>
     <script src="./motion.js?v=20260712-cinematic-v1" defer></script>
     <script src="./product-client.js?v=20261209-client-id" defer></script>
     <script src="./paid-result.js?v=20261209-paid-result" defer></script>
-    <script src="./app.js?v=20261209-reconcile" defer></script>
+    <script src="./app.js?v=20261209-ux" defer></script>
   </body>
 </html>
