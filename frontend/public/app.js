@@ -497,9 +497,11 @@ function openPaymentConfirm(payload, priceYuan) {
 }
 
 async function ensurePredictionPaid() {
-  // 缓存状态（页面加载时预取）显示无需付费时立即起盘，不在点击后多等一次网络往返；
-  // 是否真的有资格以服务端为准，没有会返回 402 并打开支付对话框。
-  if (!window.LotteryPayment?.needsPayment(state.payment.status)) return true;
+  // 只有已知“未开启收费”时才直接起盘。开启收费或状态未知时，缓存里的次数可能已在别的标签页
+  // 用掉，必须先向服务端确认，否则会先播起盘动画、等 402 回来才补弹支付框。
+  // 确认请求本身失败时放行，由服务端 402 兜底。
+  const cached = state.payment.status;
+  if (cached && !cached.enabled) return true;
   const status = await loadPaymentStatus();
   if (!window.LotteryPayment?.needsPayment(status)) return true;
   openPaymentConfirm(formPayload());

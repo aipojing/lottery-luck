@@ -257,3 +257,34 @@ def test_auto_resumed_prediction_does_not_leave_page_entering_state(live_server_
         "() => !document.body.classList.contains('is-page-entering')",
         timeout=3000,
     )
+
+
+def test_stale_cached_credit_asks_for_payment_before_any_ritual(live_server_url, browser_page):
+    """页面加载时还有次数，之后在别处用掉了：点击时必须先向服务端确认，
+    直接弹支付框，而不是先播起盘动画、等 402 回来再补弹。"""
+    credited = {**STATUS_UNPAID, "available_credits": 1}
+    api = PaymentApi(browser_page, live_server_url, status_payload=credited)
+    _open_home(browser_page, live_server_url)
+    _fill_required_form(browser_page)
+    api.status_payload = STATUS_UNPAID
+    api.predict_status = 402
+
+    browser_page.locator("#submitButton").click()
+
+    browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
+    assert api.predict_bodies == []
+    assert browser_page.evaluate("() => state.predictionAbortController") is None
+
+
+def test_unknown_payment_status_is_resolved_before_any_ritual(live_server_url, browser_page):
+    """收费状态还没取到（或上次请求失败）时同样先确认，不能当作无需付费。"""
+    api = PaymentApi(browser_page, live_server_url)
+    _open_home(browser_page, live_server_url)
+    _fill_required_form(browser_page)
+    browser_page.evaluate("() => { state.payment.status = null; }")
+    api.predict_status = 402
+
+    browser_page.locator("#submitButton").click()
+
+    browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
+    assert api.predict_bodies == []
