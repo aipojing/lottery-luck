@@ -64,7 +64,7 @@ def normalized_grades(
     if game == "3d":
         return _three_d_grades(prize_rows)
     if game in CWL_GAMES:
-        return _cwl_grades(game, prize_rows)
+        return _cwl_grades_with_json_fallback(game, prize_rows, prizegrades_json)
     if game in SPORTS_GAMES:
         return _sports_grades(game, prizegrades_json)
     raise ValueError(f"unsupported game_key: {game_key}")
@@ -107,6 +107,55 @@ def grade_display_name(game_key: str, grade_key: str) -> str:
         return CWL_GRADE_NAMES.get(key, key)
     # 体彩 already ships Chinese grade names such as 一等奖(追加).
     return key
+
+
+def _cwl_grades_with_json_fallback(
+    game_key: str,
+    prize_rows: list[dict[str, Any]],
+    prizegrades_json: str | None,
+) -> list[dict[str, Any]]:
+    """Prefer prizegrades rows. New crawls only fill prizegrades_json."""
+    grades = _cwl_grades(game_key, prize_rows)
+    if grades:
+        return grades
+    return _cwl_grades(game_key, _rows_from_cwl_json(game_key, prizegrades_json))
+
+
+def _rows_from_cwl_json(game_key: str, prizegrades_json: str | None) -> list[dict[str, Any]]:
+    rows = []
+    for item in _parse_prizegrades_json(game_key, prizegrades_json):
+        mapped = _cwl_json_row(item)
+        if mapped is not None:
+            rows.append(mapped)
+    return rows
+
+
+def _cwl_json_row(item: Any) -> dict[str, str] | None:
+    if not isinstance(item, dict):
+        return None
+    grade = _first_present(item, "type", "grade_type", "grade_index")
+    if grade is None or not str(grade).strip():
+        return None
+    text = str(grade).strip()
+    return {
+        "grade_index": text,
+        "grade_type": text,
+        "type_num": _text_or_blank(_first_present(item, "typenum", "type_num")),
+        "type_money": _text_or_blank(_first_present(item, "typemoney", "type_money")),
+    }
+
+
+def _first_present(item: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if key in item and item[key] is not None:
+            return item[key]
+    return None
+
+
+def _text_or_blank(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
 
 
 def _cwl_grades(

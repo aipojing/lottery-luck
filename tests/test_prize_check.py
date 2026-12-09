@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 
 import pytest
@@ -551,6 +552,57 @@ def test_check_entries_without_an_issue_uses_the_latest_draw(prize_check_conn):
     report = check_entries("ssq", None, [_entry(["01", "02", "03", "05", "06", "07"], ["01"])], prize_check_conn)
 
     assert report["issue"] == "2026067"
+
+
+def test_check_entries_reads_welfare_prizegrades_json_when_the_table_is_empty(prize_check_conn):
+    _insert_json_only_draw(
+        prize_check_conn,
+        "ssq",
+        "2026991",
+        "04,19,27,29,30,32",
+        "13",
+        [{"type": 1, "typenum": "3", "typemoney": "10000000"}],
+    )
+    _insert_json_only_draw(
+        prize_check_conn,
+        "kl8",
+        "2026991",
+        ",".join(f"{number:02d}" for number in range(1, 21)),
+        "",
+        [{"type": "x3z3", "typenum": "63371", "typemoney": "52"}],
+    )
+
+    ssq = check_entries(
+        "ssq",
+        "2026991",
+        [_entry(["04", "19", "27", "29", "30", "32"], ["13"])],
+        prize_check_conn,
+    )
+    kl8 = check_entries(
+        "kl8",
+        "2026991",
+        [_entry(["01", "02", "03"])],
+        prize_check_conn,
+    )
+
+    assert ssq["results"][0]["grade_key"] == "1"
+    assert ssq["results"][0]["grade_name"] == "一等奖"
+    assert ssq["results"][0]["amount"] == Decimal("10000000")
+    assert kl8["results"][0]["grade_key"] == "x3z3"
+    assert kl8["results"][0]["grade_name"] == "选3中3"
+    assert kl8["results"][0]["amount"] == Decimal("52")
+
+
+def _insert_json_only_draw(connection, game_key, issue, red_numbers, blue_number, grades):
+    connection.execute(
+        """
+        INSERT INTO draws (game_key, game_name, issue, draw_date, week,
+                           red_numbers, blue_number, sales, pool_money, content,
+                           details_url, video_url, prizegrades_json)
+        VALUES (?, ?, ?, '2026-12-09', '三', ?, ?, '', '', '', '', '', ?)
+        """,
+        (game_key, game_key, issue, red_numbers, blue_number, json.dumps(grades)),
+    )
 
 
 def test_check_entries_rejects_an_unknown_issue(prize_check_conn):

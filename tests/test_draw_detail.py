@@ -220,6 +220,47 @@ def test_normalized_grades_does_not_mutate_the_input_rows():
     assert rows == snapshot
 
 
+def test_welfare_grades_fall_back_to_prizegrades_json_when_the_table_is_empty():
+    ssq_json = json.dumps(
+        [
+            {"type": 1, "typenum": "3", "typemoney": "10000000"},
+            {"type": 2, "typenum": "89", "typemoney": "747481"},
+        ]
+    )
+    kl8_json = json.dumps(
+        [
+            {"type": "x10z10", "typenum": "1", "typemoney": "5000000"},
+            {"type": "x1z1", "typenum": "55317", "typemoney": "4.5"},
+        ]
+    )
+
+    ssq = _by_key(normalized_grades("ssq", [], ssq_json))
+    kl8 = _by_key(normalized_grades("kl8", [], kl8_json))
+
+    assert ssq["1"]["grade_name"] == "一等奖"
+    assert ssq["1"]["winners"] == 3
+    assert ssq["1"]["single_amount"] == Decimal("10000000")
+    assert ssq["2"]["single_amount"] == Decimal("747481")
+    assert kl8["x10z10"]["grade_name"] == "选10中10"
+    assert kl8["x10z10"]["winners"] == 1
+    assert kl8["x10z10"]["single_amount"] == Decimal("5000000")
+    assert kl8["x1z1"]["single_amount"] == Decimal("4.5")
+
+
+def test_welfare_table_rows_win_over_a_different_prizegrades_json():
+    conflicting = json.dumps([{"type": 1, "typenum": "99", "typemoney": "1"}])
+
+    by_key = _by_key(normalized_grades("ssq", SSQ_PRIZE_ROWS, conflicting))
+
+    assert by_key["1"]["winners"] == 3
+    assert by_key["1"]["single_amount"] == Decimal("10000000")
+
+
+def test_welfare_broken_prizegrades_json_yields_no_grades():
+    assert normalized_grades("ssq", [], "not json at all") == []
+    assert normalized_grades("qlc", [], None) == []
+
+
 def test_welfare_lottery_content_is_the_first_prize_distribution():
     content = "辽宁1注，四川1注，贵州1注，共3注。"
 
