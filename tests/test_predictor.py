@@ -11,7 +11,7 @@ from lottery_luck.predictor import (
     _normalize,
 )
 from lottery_luck.repository import LotteryRepository
-from lottery_luck.rules import GAME_RULES, candidate_draw_dates
+from lottery_luck.rules import GAME_RULES, candidate_draw_dates, candidate_start
 
 
 def _personal(name: str = "张三") -> PersonalInput:
@@ -362,14 +362,42 @@ def test_sports_digit_games_use_position_selection_and_allow_repeats(
     assert payload["numbers"]["special"] == []
 
 
+class DrawnTodayRepo:
+    def __init__(self, draw_date: str) -> None:
+        self.draw_date = draw_date
+
+    def all_draws(self, game_key):
+        return [{"draw_date": self.draw_date, "issue": "1", "red_numbers": "1,2,3", "blue_number": ""}]
+
+    def recent_draws(self, game_key, limit=100):
+        return self.all_draws(game_key)[:limit]
+
+
+def test_best_draw_date_is_after_a_draw_that_already_happened_today():
+    today = "2026-12-09"
+    payload = PredictionEngine(DrawnTodayRepo(today), ai_provider=None).predict(
+        "3d", _personal(), today=today
+    )
+
+    assert payload["best_draw_date"] > today
+
+
 def test_best_draw_date_is_in_candidate_draw_dates():
     today = "2026-06-16"
-    payload = PredictionEngine(LotteryRepository(), ai_provider=None).predict(
+    repo = LotteryRepository()
+    start = candidate_start(today, _latest_draw_date(repo.all_draws("ssq")))
+    payload = PredictionEngine(repo, ai_provider=None).predict(
         "ssq", _personal(), today=today
     )
 
-    candidates = {draw_date.isoformat() for draw_date in candidate_draw_dates("ssq", today, 30)}
+    candidates = {draw_date.isoformat() for draw_date in candidate_draw_dates("ssq", start, 30)}
     assert payload["best_draw_date"] in candidates
+    assert payload["best_draw_date"] >= start
+
+
+def _latest_draw_date(draws):
+    found = [str(draw.get("draw_date") or "")[:10] for draw in draws if draw.get("draw_date")]
+    return max(found) if found else None
 
 
 def test_changing_name_changes_result_or_luck_score():

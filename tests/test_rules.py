@@ -1,4 +1,10 @@
-from lottery_luck.rules import GAME_RULES, RESERVED_GAME_RULES, candidate_draw_dates, parse_numbers
+from lottery_luck.rules import (
+    GAME_RULES,
+    RESERVED_GAME_RULES,
+    candidate_draw_dates,
+    candidate_start,
+    parse_numbers,
+)
 
 
 def test_parse_numbers_for_all_games():
@@ -58,3 +64,10 @@ def test_candidate_draw_dates_follow_game_schedule():
     assert [d.weekday() for d in qlc_dates] == [0, 2, 4]
     dlt_dates = candidate_draw_dates("dlt", "2026-06-15", 7)
     assert [d.weekday() for d in dlt_dates] == [0, 2, 5]
+
+
+def test_candidate_start_is_the_later_of_today_and_the_day_after_the_latest_draw():
+    assert candidate_start("2026-12-09", "2026-12-09") == "2026-12-10"
+    assert candidate_start("2026-12-11", "2026-12-09") == "2026-12-11"
+    assert candidate_start("2026-12-09", None) == "2026-12-09"
+    assert candidate_start("2026-12-09", "not-a-date") == "2026-12-09"

@@ -4,6 +4,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from .clock import beijing_today
 from .rules import GAME_RULES, candidate_draw_dates
 
 
@@ -150,7 +151,7 @@ def build_data_health_report(
     crawl_logs: list[dict[str, Any]],
     today: str | None = None,
 ) -> dict[str, Any]:
-    current_day = date.fromisoformat(today or date.today().isoformat())
+    current_day = _current_day(today)
     rows = []
     for game in games:
         key = str(game.get("game_key") or "").strip().lower()
@@ -277,7 +278,9 @@ def build_public_freshness(
 def _current_day(today: date | str | None) -> date:
     if isinstance(today, date):
         return today
-    return date.fromisoformat(today or date.today().isoformat())
+    if today:
+        return date.fromisoformat(today)
+    return beijing_today()
 
 
 def _is_successful_log(log: dict[str, Any]) -> bool:

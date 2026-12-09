@@ -18,7 +18,8 @@ from .personal import (
     stable_int,
 )
 from .repository import LotteryRepository
-from .rules import GAME_RULES, candidate_draw_dates
+from .clock import beijing_today
+from .rules import GAME_RULES, candidate_draw_dates, candidate_start
 from .settings import get_metaphysics_weights
 
 
@@ -147,6 +148,15 @@ FORTUNE_MODE_PROFILES = {
 }
 
 
+def _latest_stored_draw_date(draws: list[dict[str, Any]]) -> str | None:
+    found = [
+        str(draw.get("draw_date") or "")[:10]
+        for draw in draws or []
+        if len(str(draw.get("draw_date") or "")[:10]) == 10
+    ]
+    return max(found) if found else None
+
+
 class PredictionEngine:
     def __init__(self, repo: LotteryRepository, ai_provider: Any) -> None:
         self.repo = repo
@@ -163,14 +173,15 @@ class PredictionEngine:
         if game not in GAME_RULES:
             raise ValueError(f"unsupported game_key: {game}")
         rule = GAME_RULES[game]
-        current_day = today or date.today().isoformat()
+        current_day = today or beijing_today().isoformat()
         mode_key = _normalize_fortune_mode(fortune_mode)
         mode_profile = _mode_profile(mode_key)
 
         all_draws = self.repo.all_draws(game)
         recent_draws = self.repo.recent_draws(game, limit=5)
         profile = build_history_profile(game, all_draws)
-        best_draw_date = self._best_draw_date(game, personal, current_day, mode_key)
+        window_start = candidate_start(current_day, _latest_stored_draw_date(all_draws))
+        best_draw_date = self._best_draw_date(game, personal, window_start, mode_key)
         ai_feature = self._extract_ai_feature(game, personal, best_draw_date, mode_key)
         metaphysics_profile = self._metaphysics_profile(personal, ai_feature, best_draw_date)
 

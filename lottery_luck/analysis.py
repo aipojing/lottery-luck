@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date
 from itertools import combinations, product
 from typing import Any
 
+from .clock import beijing_today
 from .rules import GAME_RULES, candidate_draw_dates, parse_numbers
 
 
@@ -446,7 +446,7 @@ def build_draw_calendar(
     games: list[dict[str, Any]],
     today: str | None = None,
 ) -> dict[str, Any]:
-    current_day = today or date.today().isoformat()
+    current_day = today or beijing_today().isoformat()
     rows = []
     for game in games:
         key = str(game.get("game_key") or "").strip().lower()

@@ -5,6 +5,7 @@ import sqlite3
 from datetime import date, timedelta
 from typing import Any
 
+from .clock import beijing_today
 from .settings import get_prediction_quota
 
 
@@ -375,7 +376,9 @@ def _normalize_client_id(client_id: str) -> str:
 
 
 def _today(today: str | None) -> str:
-    return str(today or date.today().isoformat())[:10]
+    if today:
+        return str(today)[:10]
+    return beijing_today().isoformat()
 
 
 def _quota_config(config: dict[str, Any] | None) -> dict[str, Any]:

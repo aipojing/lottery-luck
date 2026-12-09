@@ -49,6 +49,25 @@ def parse_numbers(game_key: str, red_numbers: str, blue_number: str) -> dict[str
     return {"main": _split_numbers(red_numbers), "special": _split_numbers(blue_number)}
 
 
+def candidate_start(today: str, latest_draw_date: str | None) -> str:
+    """First day that can still be recommended: today, or the day after the latest draw."""
+    current = date.fromisoformat(str(today)[:10])
+    latest = _optional_date(latest_draw_date)
+    if latest is None:
+        return current.isoformat()
+    return max(current, latest + timedelta(days=1)).isoformat()
+
+
+def _optional_date(value: str | None) -> date | None:
+    text = str(value or "")[:10]
+    if len(text) != 10:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
 def candidate_draw_dates(game_key: str, start_date: str, days: int) -> list[date]:
     """Return candidate dates in the inclusive window starting at start_date."""
     rule = GAME_RULES[game_key]

@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal, NoReturn
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
+from .clock import beijing_today
 from .data_health import build_public_freshness
 from .plans import resolve_3d_target
 from .plan_routes import get_repository
@@ -44,7 +45,7 @@ def _today_from_request(
     _ = today
     values = request.query_params.getlist("today")
     if not values:
-        return date.today()
+        return beijing_today()
     if len(values) != 1:
         raise HTTPException(status_code=422, detail="invalid today")
     value = values[0]
