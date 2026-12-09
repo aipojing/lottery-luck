@@ -241,23 +241,22 @@ def test_health_returns_degraded_when_repository_read_fails_without_leaking_erro
     assert "secret" not in response.text
 
 
-def test_health_rejects_malformed_today_query():
-    class Repo:
-        def list_games(self):
-            return []
+@pytest.mark.parametrize("today", ["not-a-date", "2026-02-30", "2026-7-12"])
+def test_health_rejects_malformed_today_query(today):
+    response = TestClient(app, raise_server_exceptions=False).get(f"/api/health?today={today}")
 
-        def recent_crawl_logs_by_game(self, game_keys, limit_per_game=5):
-            return []
+    assert response.status_code == 400
+    assert response.json()["detail"] == "today must be YYYY-MM-DD"
 
-    app.dependency_overrides[get_repository] = lambda: Repo()
-    try:
-        response = TestClient(app, raise_server_exceptions=False).get(
-            "/api/health?today=not-a-date"
-        )
-    finally:
-        app.dependency_overrides.clear()
 
-    assert response.status_code == 422
+def test_admin_data_health_rejects_malformed_today():
+    response = client.get(
+        "/api/admin/data-health?today=not-a-date",
+        headers=ADMIN_HEADERS,
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "today must be YYYY-MM-DD"
 
 
 def test_health_uses_per_game_logs_when_one_game_has_more_than_global_limit():

@@ -10,6 +10,7 @@ from math import isfinite
 from typing import Any
 
 from .closures import is_closed, next_open_day, open_days_between
+from .plan_locks import ENTRIES_LOCKED_MESSAGE, entries_are_locked
 
 
 CREATE_LOTTERY_PLANS_SQL = """
@@ -481,6 +482,8 @@ def update_plan_in_transaction(
     existing = _get_plan_row(connection, normalized_client_id, normalized_plan_id)
     if existing is None:
         return None
+    if entries_are_locked(existing, updates):
+        raise ValueError(ENTRIES_LOCKED_MESSAGE)
 
     title = None
     status = None

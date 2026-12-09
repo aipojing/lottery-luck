@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from .payments import is_reserved_client_id
+from .plan_locks import ENTRIES_LOCKED_MESSAGE
 from .repository import (
     LotteryRepository,
     PlanDrawUnavailableError,
@@ -212,6 +213,8 @@ def _handle_plan_value_error(exc: ValueError) -> None:
         raise HTTPException(status_code=409, detail="invalid target") from exc
     if message == "invalid review":
         raise HTTPException(status_code=409, detail="invalid review") from exc
+    if message == ENTRIES_LOCKED_MESSAGE:
+        raise HTTPException(status_code=409, detail="开奖后不能再修改号码。") from exc
     raise HTTPException(status_code=422, detail="invalid plan") from exc
 
 

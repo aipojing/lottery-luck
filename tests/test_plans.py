@@ -2,7 +2,7 @@ import json
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -667,7 +667,11 @@ def test_hydrate_rejects_corrupt_stored_snapshot_json_generically(column, stored
         )
 
 
-def test_create_get_list_update_and_delete_plan_with_decoded_children():
+def test_create_get_list_update_and_delete_plan_with_decoded_children(monkeypatch):
+    monkeypatch.setattr(
+        "lottery_luck.plan_locks.beijing_today",
+        lambda now=None: date(2026, 6, 16),
+    )
     connection = _initialized_connection()
 
     created = create_plan(connection, " client-a ", _plan_payload())
@@ -967,7 +971,11 @@ def test_delete_cascades_entries_snapshot_and_review():
     assert connection.execute("SELECT COUNT(*) FROM plan_reviews").fetchone()[0] == 0
 
 
-def test_create_and_update_roll_back_atomically_on_child_validation_failure():
+def test_create_and_update_roll_back_atomically_on_child_validation_failure(monkeypatch):
+    monkeypatch.setattr(
+        "lottery_luck.plan_locks.beijing_today",
+        lambda now=None: date(2026, 6, 16),
+    )
     connection = _initialized_connection()
     with pytest.raises(ValueError, match="invalid plan"):
         create_plan(
@@ -992,6 +1000,31 @@ def test_create_and_update_roll_back_atomically_on_child_validation_failure():
         )
     assert get_plan(connection, "client-a", created["id"])["title"] == "稳胆复式"
     assert len(get_plan(connection, "client-a", created["id"])["entries"]) == 2
+
+
+def test_update_plan_locks_entries_after_the_draw_day(monkeypatch):
+    monkeypatch.setattr(
+        "lottery_luck.plan_locks.beijing_today",
+        lambda now=None: date(2026, 6, 17),
+    )
+    connection = _initialized_connection()
+    created = create_plan(connection, "client-a", _plan_payload())
+
+    with pytest.raises(ValueError, match="entries locked"):
+        update_plan(
+            connection,
+            "client-a",
+            created["id"],
+            {"title": "想改号码", "entries": [{"main_numbers": [9, 9, 9]}]},
+        )
+
+    fetched = get_plan(connection, "client-a", created["id"])
+    assert fetched["title"] == "稳胆复式"
+    assert fetched["entries"][0]["main_numbers"] == [1, 2, 3]
+
+    renamed = update_plan(connection, "client-a", created["id"], {"title": "只改标题"})
+    assert renamed["title"] == "只改标题"
+    assert renamed["entries"][0]["main_numbers"] == [1, 2, 3]
 
 
 def test_review_plan_scores_exact_partial_repeats_and_snapshot_conditions():

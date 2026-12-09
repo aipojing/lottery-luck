@@ -11,6 +11,7 @@ from typing import Any, Mapping
 import httpx
 
 from lottery_luck.personal import DIGIT_ELEMENT, ELEMENTS
+from .config import env_flag
 
 _DIGITS = tuple(str(digit) for digit in range(10))
 _ALLOWED_FIELDS = {
@@ -91,6 +92,13 @@ class AiFeature:
         blended = (digit_score + element_score) / 2.0
         adjusted = 50.0 + (blended - 50.0) * self.confidence
         return round(max(0.0, min(100.0, adjusted)), 4)
+
+
+def ai_is_configured() -> bool:
+    """收费起盘只有在开关打开且服务端密钥存在时才调用模型。"""
+    if not env_flag("LOTTERY_LUCK_AI_ENABLED", True):
+        return False
+    return bool(os.getenv("DEEPSEEK_API_KEY", "").strip())
 
 
 def neutral_ai_feature(explanation: str | None = None) -> AiFeature:

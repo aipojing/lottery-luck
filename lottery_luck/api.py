@@ -45,6 +45,8 @@ from .crawler import crawl_cwl_games
 from .config import PROJECT_ROOT, env_flag, quota_enabled
 from .data_health import build_data_health_report, build_public_freshness
 from . import payments
+from .predict_guard import ensure_paid_ai_available
+from .request_dates import require_query_date
 from .payment_routes import claim_paid_prediction, router as payment_router
 from .database import remote_database_enabled
 from .draw_routes import prize_check_router, router as draw_router
@@ -337,8 +339,9 @@ class ProductEventRequest(BaseModel):
 @app.get("/api/health")
 def health(
     repo: Annotated[LotteryRepository, Depends(get_repository)],
-    today: date | None = None,
+    today: str | None = None,
 ) -> dict[str, Any]:
+    current_day = require_query_date(today)
     try:
         games_by_key = {
             str(game.get("game_key") or "").strip().lower(): game
@@ -363,7 +366,7 @@ def health(
     data = {
         key: build_public_freshness(
             games_by_key[key],
-            today=today,
+            today=current_day,
             logs=logs_by_game.get(key, []),
         )
         for key in FRONTEND_GAME_KEYS
@@ -461,7 +464,7 @@ def list_games(
 
 def _admin_health_payload(
     repo: LotteryRepository,
-    today: str | None = None,
+    today: date | str | None = None,
 ) -> dict[str, Any]:
     visible_games = [
         game
@@ -481,7 +484,7 @@ def admin_data_health(
     repo: Annotated[LotteryRepository, Depends(get_repository)],
     today: str | None = None,
 ) -> dict[str, Any]:
-    return _admin_health_payload(repo, today=today)
+    return _admin_health_payload(repo, today=require_query_date(today))
 
 
 @app.get("/api/admin/settings", dependencies=[Depends(require_admin)])
@@ -787,6 +790,7 @@ def predict(
         Header(alias="X-Lottery-Client-Id"),
     ] = None,
 ) -> dict[str, Any]:
+    ensure_paid_ai_available()
     client_id = _client_id(x_lottery_client_id)
     use_quota = quota_enabled()
     quota_result = None
@@ -839,9 +843,10 @@ def predict(
     except (AiAuthenticationError, AiProviderResponseError, AiServiceUnavailableError) as exc:
         refund_consumed_quota()
         raise _ai_http_exception(exc) from exc
-    except ValueError as exc:
+    except ValueError:
         refund_consumed_quota()
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        LOGGER.exception("prediction input failed validation")
+        raise HTTPException(status_code=400, detail="起盘资料没有通过校验。")
     except HTTPException:
         refund_consumed_quota()
         raise

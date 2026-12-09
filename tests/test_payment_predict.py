@@ -11,7 +11,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lottery_luck import payment_store
-from lottery_luck.ai_features import AiAuthenticationError, AiServiceUnavailableError
+from lottery_luck.ai_features import (
+    AiAuthenticationError,
+    AiServiceUnavailableError,
+    neutral_ai_feature,
+)
 from lottery_luck.api import app, get_repository
 from lottery_luck.config import DB_PATH
 from lottery_luck.repository import LotteryRepository
@@ -36,12 +40,24 @@ def repo(history_db):
     return repository
 
 
+class _QuietProvider:
+    def __init__(self, *, api_key, strict_errors):
+        pass
+
+    def extract(self, context):
+        return neutral_ai_feature()
+
+    def close(self):
+        pass
+
+
 @pytest.fixture()
 def paying(monkeypatch, repo):
     monkeypatch.setenv("LOTTERY_LUCK_PAYMENT_ENABLED", "true")
     monkeypatch.delenv("LOTTERY_LUCK_PREDICT_PRICE_CENTS", raising=False)
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     monkeypatch.delenv("LOTTERY_LUCK_AI_ENABLED", raising=False)
+    monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", _QuietProvider)
     app.dependency_overrides[get_repository] = lambda: repo
     try:
         yield TestClient(app)
@@ -195,8 +211,38 @@ def test_value_error_returns_the_credit(paying, repo, monkeypatch):
     monkeypatch.setattr("lottery_luck.api.PredictionEngine.predict", broken)
     _paid_order(repo, "LLvalue000000000000000001")
 
-    assert _predict(paying).status_code == 400
+    response = _predict(paying)
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "起盘资料没有通过校验。"
+    assert "bad input" not in response.text
     assert _status(repo, "LLvalue000000000000000001") == "paid"
+
+
+def test_paid_predict_without_ai_returns_503_and_keeps_the_credit(paying, repo, monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    order_no = "LLnoai0000000000000000001"
+    _paid_order(repo, order_no)
+
+    response = _predict(paying)
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == {
+        "code": "AI_SERVICE_UNAVAILABLE",
+        "message": "AI 服务暂时不可用，请稍后重试。",
+    }
+    assert _status(repo, order_no) == "paid"
+
+
+def test_paid_predict_with_ai_switch_off_returns_503_and_keeps_the_credit(paying, repo, monkeypatch):
+    monkeypatch.setenv("LOTTERY_LUCK_AI_ENABLED", "false")
+    order_no = "LLaioff000000000000000001"
+    _paid_order(repo, order_no)
+
+    response = _predict(paying)
+
+    assert response.status_code == 503
+    assert _status(repo, order_no) == "paid"
 
 
 def test_unexpected_error_returns_the_credit(paying, repo, monkeypatch):

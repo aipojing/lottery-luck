@@ -149,7 +149,7 @@ def build_data_health_report(
     games: list[dict[str, Any]],
     draw_dates_by_game: dict[str, list[str]],
     crawl_logs: list[dict[str, Any]],
-    today: str | None = None,
+    today: date | str | None = None,
 ) -> dict[str, Any]:
     current_day = _current_day(today)
     rows = []

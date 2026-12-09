@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -171,6 +172,34 @@ def test_plan_routes_map_domain_value_errors_to_generic_422_without_leak():
     assert "secret" not in response.text
 
 
+def test_patch_locks_entries_after_the_draw_day(repo, monkeypatch):
+    monkeypatch.setattr(
+        "lottery_luck.plan_locks.beijing_today",
+        lambda now=None: date(2026, 6, 17),
+    )
+    plan = _create_plan()
+
+    response = client.patch(
+        f"/api/plans/{plan['id']}",
+        headers=CLIENT_A,
+        json={"entries": [{"main_numbers": [9, 9, 9]}]},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "开奖后不能再修改号码。"
+    fetched = client.get(f"/api/plans/{plan['id']}", headers=CLIENT_A)
+    assert fetched.json()["plan"]["entries"][0]["main_numbers"] == [1, 2, 3]
+
+    renamed = client.patch(
+        f"/api/plans/{plan['id']}",
+        headers=CLIENT_A,
+        json={"title": "只改标题"},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["plan"]["title"] == "只改标题"
+    assert renamed.json()["plan"]["entries"][0]["main_numbers"] == [1, 2, 3]
+
+
 def test_create_plan_returns_201_and_maps_api_fields_to_domain_payload(repo):
     response = client.post("/api/plans", headers=CLIENT_A, json=_plan_payload())
 
@@ -309,7 +338,11 @@ def test_patch_rejects_extra_immutable_empty_and_non_strict_integer_payloads(
     assert response.status_code == 422
 
 
-def test_position_is_persisted_sorted_patched_and_carried_forward(repo):
+def test_position_is_persisted_sorted_patched_and_carried_forward(repo, monkeypatch):
+    monkeypatch.setattr(
+        "lottery_luck.plan_locks.beijing_today",
+        lambda now=None: date(2026, 6, 16),
+    )
     plan = _create_plan(
         headers=CLIENT_A,
         request_id="position-source",
@@ -351,7 +384,11 @@ def test_position_is_persisted_sorted_patched_and_carried_forward(repo):
     assert [entry["position"] for entry in carried.json()["plan"]["entries"]] == [3, 10]
 
 
-def test_duplicate_entry_position_is_rejected_on_create_and_patch(repo):
+def test_duplicate_entry_position_is_rejected_on_create_and_patch(repo, monkeypatch):
+    monkeypatch.setattr(
+        "lottery_luck.plan_locks.beijing_today",
+        lambda now=None: date(2026, 6, 16),
+    )
     create_response = client.post(
         "/api/plans",
         headers=CLIENT_A,
