@@ -8,6 +8,7 @@ from .draw_queries import (
     DRAW_COLUMNS,
     DRAW_DETAIL_COLUMNS,
     adjacent_issues,
+    draw_by_date,
     draw_detail_row,
     draws_page,
     prize_grade_rows,
@@ -587,7 +588,7 @@ class LotteryRepository:
                 plan = plan_store.get_plan(connection, client_id, plan_id)
                 if plan is None:
                     raise PlanNotFoundError
-                draw = _draw_by_issue(connection, "3d", plan["target_issue"])
+                draw = _draw_for_plan_target(connection, "3d", plan)
                 if draw is None:
                     plan_store.clear_plan_review_in_transaction(connection, plan["id"])
                     updated = plan_store.update_plan_in_transaction(
@@ -745,6 +746,18 @@ class LotteryRepository:
                 event_name=event_name,
                 properties=properties,
             )
+
+
+def _draw_for_plan_target(
+    connection: sqlite3.Connection,
+    game_key: str,
+    plan: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Prefer the plan's draw date. A guessed issue must not hide the real draw."""
+    found = draw_by_date(connection, game_key, str(plan.get("target_draw_date") or ""))
+    if found is not None:
+        return found
+    return _draw_by_issue(connection, game_key, str(plan.get("target_issue") or ""))
 
 
 def _draw_by_issue(

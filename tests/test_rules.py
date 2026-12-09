@@ -66,6 +66,16 @@ def test_candidate_draw_dates_follow_game_schedule():
     assert [d.weekday() for d in dlt_dates] == [0, 2, 5]
 
 
+def test_candidate_draw_dates_skip_the_2026_spring_closure():
+    dates = candidate_draw_dates("3d", "2026-02-13", 12)
+    assert dates[0].isoformat() == "2026-02-13"
+    assert "2026-02-14" not in {day.isoformat() for day in dates}
+    assert "2026-02-24" in {day.isoformat() for day in dates}
+
+    reopened = candidate_draw_dates("3d", "2026-02-14", 20)
+    assert reopened[0].isoformat() == "2026-02-24"
+
+
 def test_candidate_start_is_the_later_of_today_and_the_day_after_the_latest_draw():
     assert candidate_start("2026-12-09", "2026-12-09") == "2026-12-10"
     assert candidate_start("2026-12-11", "2026-12-09") == "2026-12-11"

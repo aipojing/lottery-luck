@@ -65,6 +65,26 @@ def draw_detail_row(
     return None if row is None else dict(row)
 
 
+def draw_by_date(
+    connection: sqlite3.Connection,
+    game_key: str,
+    draw_date: str,
+) -> dict[str, Any] | None:
+    """The draw on one calendar day. Uses the same columns as issue lookup."""
+    text = str(draw_date or "")[:10]
+    if len(text) != 10:
+        return None
+    sql = f"""
+    SELECT {DRAW_COLUMNS}
+    FROM draws
+    WHERE game_key = ? AND substr(draw_date, 1, 10) = ?
+    ORDER BY issue DESC
+    LIMIT 1
+    """
+    row = connection.execute(sql, (game_key, text)).fetchone()
+    return None if row is None else dict(row)
+
+
 def prize_grade_rows(
     connection: sqlite3.Connection,
     game_key: str,

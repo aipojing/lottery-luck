@@ -9,6 +9,8 @@ from datetime import date, datetime, timedelta, timezone
 from math import isfinite
 from typing import Any
 
+from .closures import is_closed, next_open_day, open_days_between
+
 
 CREATE_LOTTERY_PLANS_SQL = """
 CREATE TABLE IF NOT EXISTS lottery_plans (
@@ -589,7 +591,7 @@ def review_plan_in_transaction(
         return None
     plan = _hydrate_plan(connection, dict(plan_row), duplicate_warning=False)
     actual = _normalize_draw(draw)
-    if actual["issue"] != plan["target_issue"]:
+    if actual["draw_date"] != plan["target_draw_date"]:
         raise ValueError(INVALID_REVIEW_MESSAGE)
 
     existing_review = _get_review(connection, normalized_plan_id)
@@ -699,6 +701,18 @@ def build_carry_forward_payload(
     }
 
 
+def _issue_sequence_on(
+    issue_year: int,
+    issue_sequence: int,
+    latest_date: date,
+    target_date: date,
+) -> int:
+    if target_date.year == issue_year:
+        return issue_sequence + open_days_between(latest_date, target_date)
+    year_eve = date(target_date.year, 1, 1) - timedelta(days=1)
+    return open_days_between(year_eve, target_date)
+
+
 def resolve_3d_target(
     latest_issue: str,
     latest_draw_date: str,
@@ -714,18 +728,15 @@ def resolve_3d_target(
         target_date = (
             date.fromisoformat(_normalize_text(target_draw_date))
             if target_draw_date is not None
-            else latest_date + timedelta(days=1)
+            else next_open_day(latest_date)
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(INVALID_TARGET_MESSAGE) from exc
 
-    if target_date <= latest_date:
+    if target_date <= latest_date or is_closed(target_date):
         raise ValueError(INVALID_TARGET_MESSAGE)
 
-    if target_date.year == issue_year:
-        sequence = issue_sequence + (target_date - latest_date).days
-    else:
-        sequence = (target_date - date(target_date.year, 1, 1)).days + 1
+    sequence = _issue_sequence_on(issue_year, issue_sequence, latest_date, target_date)
     if sequence <= 0 or sequence > 999:
         raise ValueError(INVALID_TARGET_MESSAGE)
     return {

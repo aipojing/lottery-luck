@@ -1061,9 +1061,9 @@ def test_review_plan_rejects_mismatch_missing_and_conflicting_second_draw_generi
             connection,
             "client-a",
             created["id"],
-            {"issue": "2026999", "draw_date": "2026-06-16", "main": [1, 2, 3]},
+            {"issue": "2026156", "draw_date": "2026-06-17", "main": [1, 2, 3]},
         )
-    assert "2026999" not in str(mismatch.value)
+    assert "2026-06-17" not in str(mismatch.value)
 
     with pytest.raises(ValueError, match="invalid review"):
         review_plan(
@@ -1254,6 +1254,34 @@ def test_carry_forward_clones_entries_snapshot_and_keeps_old_plan_immutable():
     assert carried["condition_snapshot"]["conditions_json"] == old["condition_snapshot"]["conditions_json"]
     assert carried["review"] is None
     assert get_plan(connection, "client-a", old["id"]) == reviewed_old
+
+
+def test_review_plan_accepts_the_real_issue_when_the_draw_date_matches():
+    connection = _initialized_connection()
+    created = create_plan(connection, "client-a", _plan_payload())
+
+    reviewed = review_plan(
+        connection,
+        "client-a",
+        created["id"],
+        {"issue": "2026045", "draw_date": "2026-06-16", "main": [1, 2, 3]},
+    )
+
+    assert reviewed["review"]["draw_issue"] == "2026045"
+    assert reviewed["review"]["draw_numbers"] == [1, 2, 3]
+
+
+def test_resolve_3d_target_skips_the_2026_spring_closure():
+    assert resolve_3d_target("2026044", "2026-02-13") == {
+        "target_issue": "2026045",
+        "target_draw_date": "2026-02-24",
+    }
+    assert resolve_3d_target("2026044", "2026-02-13", "2026-02-25") == {
+        "target_issue": "2026046",
+        "target_draw_date": "2026-02-25",
+    }
+    with pytest.raises(ValueError, match="invalid target"):
+        resolve_3d_target("2026044", "2026-02-13", "2026-02-18")
 
 
 def test_resolve_3d_target_increments_future_offsets_cross_year_and_rejects_past():

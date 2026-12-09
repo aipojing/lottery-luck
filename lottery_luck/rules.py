@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from .closures import is_closed
+
 
 @dataclass(frozen=True)
 class GameRule:
@@ -75,6 +77,8 @@ def candidate_draw_dates(game_key: str, start_date: str, days: int) -> list[date
     result: list[date] = []
     for offset in range(days):
         current = start + timedelta(days=offset)
+        if is_closed(current):
+            continue
         if rule.draw_weekdays is None or current.weekday() in rule.draw_weekdays:
             result.append(current)
     return result

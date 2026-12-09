@@ -440,6 +440,25 @@ def test_create_plan_lifecycle_holds_immediate_lock_until_plan_insert(
     assert repo.draw_by_issue("3d", "2026156") is None
 
 
+def test_review_plan_lifecycle_matches_the_draw_date_when_the_issue_is_wrong(tmp_path):
+    repo = _plan_repo(tmp_path)
+    plan = repo.create_plan(
+        "client-a",
+        _plan_payload(
+            request_id="date-match",
+            target_issue="2026046",
+            target_draw_date="2026-02-24",
+        ),
+    )
+    _insert_3d_draw(repo, issue="2026045", draw_date="2026-02-24", red_numbers="4,5,6")
+
+    reviewed = repo.review_plan_lifecycle("client-a", plan["id"])
+
+    assert reviewed["status"] == "reviewed"
+    assert reviewed["review"]["draw_issue"] == "2026045"
+    assert reviewed["review"]["draw_numbers"] == [4, 5, 6]
+
+
 def test_review_plan_lifecycle_missing_draw_is_atomic_and_missing_plan_is_404(tmp_path):
     repo = _plan_repo(tmp_path)
     plan = repo.create_plan("client-a", _plan_payload(request_id="review-missing"))
@@ -722,8 +741,10 @@ def test_recent_draws_with_grades_attaches_the_prizes_of_each_issue(tmp_path):
     assert newest["issue"] == "2026067"
     assert [grade["grade_key"] for grade in newest["grades"]] == ["1", "2", "10"]
     assert newest["grades"][0]["single_amount"] == Decimal("10000000")
-    # 没有奖级行的期照样带一个空列表，不是缺字段
-    assert rows[1]["grades"] == []
+    # 没有奖级表行时，从当期 prizegrades_json 还原，并且字段仍然在。
+    assert rows[1]["issue"] == "2026066"
+    assert rows[1]["grades"][0]["grade_key"] == "1"
+    assert rows[1]["grades"][0]["single_amount"] == Decimal("10000000")
 
 
 def test_recent_draws_with_grades_keeps_the_legacy_row_shape(tmp_path):
