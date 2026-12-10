@@ -382,17 +382,13 @@
     ].join("-");
   }
 
-  function uuidFromRandomValues() {
+  // client id 是付费凭证，只能来自密码学安全随机数；浏览器不提供时返回空串，不做可预测的兜底。
+  function secureUuid() {
     const cryptoApi = window.crypto;
     if (typeof cryptoApi?.randomUUID === "function") return cryptoApi.randomUUID();
+    if (typeof cryptoApi?.getRandomValues !== "function") return "";
     const bytes = new Uint8Array(16);
-    if (typeof cryptoApi?.getRandomValues === "function") {
-      cryptoApi.getRandomValues(bytes);
-    } else {
-      for (let index = 0; index < bytes.length; index += 1) {
-        bytes[index] = Math.floor(Math.random() * 256);
-      }
-    }
+    cryptoApi.getRandomValues(bytes);
     return bytesToUuid(bytes);
   }
 
@@ -404,7 +400,9 @@
       return memoryClientId;
     }
 
-    memoryClientId = uuidFromRandomValues();
+    const generated = secureUuid();
+    if (!generated) return "";
+    memoryClientId = generated;
     try {
       window.localStorage.setItem(CLIENT_ID_KEY, memoryClientId);
     } catch (error) {
@@ -547,7 +545,8 @@
     } else {
       delete init.body;
     }
-    headers.set("X-Lottery-Client-Id", clientId());
+    const id = clientId();
+    if (id) headers.set("X-Lottery-Client-Id", id);
     init.headers = headers;
 
     let response;

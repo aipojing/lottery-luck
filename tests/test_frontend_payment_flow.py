@@ -690,3 +690,36 @@ def test_favicon_is_served(live_server_url, browser_page):
     response = browser_page.request.get(f"{live_server_url}/favicon.ico")
     assert response.status == 200
     assert len(response.body()) > 0
+
+
+NO_CRYPTO_SCRIPT = """
+(() => {
+  Object.defineProperty(window, "crypto", { value: undefined, configurable: true });
+})();
+"""
+
+
+def test_without_crypto_no_client_id_is_made_and_payment_is_refused(live_server_url, browser_page):
+    browser_page.add_init_script(NO_CRYPTO_SCRIPT)
+    api = PaymentApi(browser_page, live_server_url, order_status="pending")
+    _open_home(browser_page, live_server_url)
+
+    ids = browser_page.evaluate(
+        """() => ({
+          page: clientId(),
+          product: window.LotteryProduct.clientId(),
+          stored: localStorage.getItem('lotteryLuck.clientId.v1'),
+        })"""
+    )
+    assert ids == {"page": "", "product": "", "stored": None}
+
+    _fill_required_form(browser_page)
+    browser_page.locator("#submitButton").click()
+    browser_page.wait_for_function("() => document.querySelector('#paymentDialog').open")
+    browser_page.locator("#confirmPaymentButton").click()
+    browser_page.wait_for_function(
+        "() => document.querySelector('#paymentDialogHint').textContent.includes('浏览器')"
+    )
+
+    assert api.created_orders == 0
+    assert "无法下单" in browser_page.locator("#paymentDialogHint").inner_text()

@@ -621,6 +621,15 @@ def test_product_client_asset_is_served():
     assert "Math.random" not in response.text
 
 
+def test_client_and_request_ids_never_fall_back_to_predictable_randomness():
+    for asset in ("/product-client.js", "/app.js", "/payment.js"):
+        response = client.get(asset)
+        assert response.status_code == 200
+        assert "Math.random" not in response.text, asset
+    app_js = client.get("/app.js").text
+    assert "Date.now().toString(36)" not in app_js
+
+
 def test_3d_workbench_assets_are_served_and_do_not_use_inner_html():
     js = client.get("/workbench-3d.js")
     toolbox = client.get("/three-d-toolbox.js")

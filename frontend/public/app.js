@@ -435,17 +435,13 @@ function currentModeLabel(mode = state.activeMode) {
 
 let memoryClientId = "";
 
-function randomClientId() {
+// 只用密码学安全随机数；浏览器不提供时返回空串，由调用方决定降级（例如拒绝下单）。
+function secureUuid() {
   const cryptoApi = window.crypto;
   if (typeof cryptoApi?.randomUUID === "function") return cryptoApi.randomUUID();
+  if (typeof cryptoApi?.getRandomValues !== "function") return "";
   const bytes = new Uint8Array(16);
-  if (typeof cryptoApi?.getRandomValues === "function") {
-    cryptoApi.getRandomValues(bytes);
-  } else {
-    for (let index = 0; index < bytes.length; index += 1) {
-      bytes[index] = Math.floor(Math.random() * 256);
-    }
-  }
+  cryptoApi.getRandomValues(bytes);
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
@@ -470,10 +466,11 @@ function clientId() {
       return memoryClientId;
     }
   } catch (error) {
-    memoryClientId = randomClientId();
+    memoryClientId = secureUuid();
     return memoryClientId;
   }
-  memoryClientId = randomClientId();
+  memoryClientId = secureUuid();
+  if (!memoryClientId) return "";
   try {
     localStorage.setItem(CLIENT_ID_KEY, memoryClientId);
   } catch (error) {
@@ -637,7 +634,13 @@ async function ensurePredictionPaid() {
   return false;
 }
 
+const NO_SECURE_CLIENT_ID_HINT = "当前浏览器不支持安全随机数，无法生成付费凭证，暂时无法下单。请升级或更换浏览器后再试。";
+
 async function startPayment() {
+  if (!clientId()) {
+    setPaymentDialog({ hint: NO_SECURE_CLIENT_ID_HINT, isError: true, mode: "confirm" });
+    return;
+  }
   const payload = state.payment.payload || formPayload();
   state.payment.busy = true;
   if (els.confirmPaymentButton) els.confirmPaymentButton.disabled = true;
@@ -912,26 +915,9 @@ function isStrictIsoDate(value) {
 }
 
 function createPredictionPlanRequestId() {
-  const cryptoApi = window.crypto;
-  let raw = "";
-  if (cryptoApi?.randomUUID) {
-    raw = cryptoApi.randomUUID();
-  } else if (cryptoApi?.getRandomValues) {
-    const bytes = new Uint8Array(16);
-    cryptoApi.getRandomValues(bytes);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
-    raw = [
-      hex.slice(0, 4).join(""),
-      hex.slice(4, 6).join(""),
-      hex.slice(6, 8).join(""),
-      hex.slice(8, 10).join(""),
-      hex.slice(10, 16).join(""),
-    ].join("-");
-  } else {
-    raw = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 18)}`;
-  }
+  // 没有安全随机数时不带幂等键（与非用户触发的起盘一致），不拼可预测的 id。
+  const raw = secureUuid();
+  if (!raw) return "";
   return `prediction:${raw.replace(/[^A-Za-z0-9._:-]/g, "")}`.slice(0, 96);
 }
 
@@ -2442,11 +2428,10 @@ function recentProfileIdentity(profile) {
 
 function saveRecentProfile(request) {
   const records = readRecentProfiles();
+  const savedAt = new Date().toISOString();
   const candidate = normalizeRecentProfile({
-    id: window.crypto?.randomUUID
-      ? window.crypto.randomUUID()
-      : `profile-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    saved_at: new Date().toISOString(),
+    id: secureUuid() || `profile-${savedAt}`,
+    saved_at: savedAt,
     ...request,
   });
   if (!candidate) return;
