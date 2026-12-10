@@ -587,6 +587,76 @@ def test_trade_closed_does_not_restore_a_used_order(client, keys, repo):
     assert repo.get_payment_order(order_no)["refunded_at"]
 
 
+def _refund_closed(keys, order_no, **fields):
+    return signed_notification(
+        keys,
+        out_trade_no=order_no,
+        trade_status="TRADE_CLOSED",
+        gmt_payment="2026-12-08 12:00:00",
+        gmt_refund="2026-12-08 12:05:00",
+        refund_fee="1.00",
+        **fields,
+    )
+
+
+def test_refund_close_before_the_success_notice_keeps_the_order_unpaid(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+
+    assert _notify(client, _refund_closed(keys, order_no)).text == "success"
+    assert repo.get_payment_order(order_no)["refunded_at"]
+    retried = _notify(client, signed_notification(keys, out_trade_no=order_no))
+
+    assert retried.text == "success"
+    assert _status_of(repo, order_no)[0] == "pending"
+    assert repo.available_prediction_credits(CLIENT) == 0
+    assert _get(client, order_no).json()["order"]["status"] == "refunded"
+
+
+def test_timeout_close_without_payment_trace_still_settles_a_late_payment(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    closed = signed_notification(keys, out_trade_no=order_no, trade_status="TRADE_CLOSED")
+
+    assert _notify(client, closed).text == "success"
+    assert repo.get_payment_order(order_no)["closed_at"]
+    assert not repo.get_payment_order(order_no)["refunded_at"]
+    assert _notify(client, signed_notification(keys, out_trade_no=order_no)).text == "success"
+
+    assert _status_of(repo, order_no)[0] == "paid"
+    assert repo.available_prediction_credits(CLIENT) == 1
+
+
+def test_local_timeout_close_then_late_payment_still_settles(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    assert repo.mark_payment_order_closed(order_no)
+
+    assert _notify(client, signed_notification(keys, out_trade_no=order_no)).text == "success"
+    assert _status_of(repo, order_no)[0] == "paid"
+
+
+def test_success_then_refund_close_marks_the_order_refunded(client, keys, repo):
+    order_no = _create(client)["order"]["order_no"]
+    _pay(client, keys, order_no)
+
+    assert _notify(client, _refund_closed(keys, order_no)).text == "success"
+    assert _notify(client, signed_notification(keys, out_trade_no=order_no)).text == "success"
+
+    assert repo.get_payment_order(order_no)["refunded_at"]
+    assert repo.available_prediction_credits(CLIENT) == 0
+
+
+def test_close_for_another_trade_no_does_not_refund(client, keys, repo, caplog):
+    order_no = _create(client)["order"]["order_no"]
+    _pay(client, keys, order_no)
+    other = _refund_closed(keys, order_no, trade_no="2026120822001400000000009999")
+
+    with caplog.at_level("WARNING", logger="lottery_luck"):
+        assert _notify(client, other).text == "success"
+
+    assert not repo.get_payment_order(order_no)["refunded_at"]
+    assert repo.available_prediction_credits(CLIENT) == 1
+    assert any("trade_no" in record.getMessage() for record in caplog.records)
+
+
 def test_reconcile_settles_a_paid_order_when_notify_never_arrived(client, gateway, repo, monkeypatch):
     monkeypatch.setenv("CRON_SECRET", "cron-test-secret")
     order_no = _create(client)["order"]["order_no"]

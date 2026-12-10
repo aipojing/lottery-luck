@@ -122,6 +122,16 @@ class TradeRecord:
     trade_status: str
     total_amount_cents: int | None
     currency_ok: bool = True
+    # 只有异步通知会带：付款时间、退款时间、累计退款金额。用来判断关闭前是否付过款。
+    gmt_payment: str = ""
+    gmt_refund: str = ""
+    refund_fee: str = ""
+
+    @property
+    def shows_payment(self) -> bool:
+        """TRADE_CLOSED 是否说明“付过款后全额退款”，而不是没付款就超时关闭。"""
+        refunded = self.refund_fee not in ("", "0", "0.0", "0.00")
+        return bool(self.gmt_payment or self.gmt_refund or refunded)
 
     @property
     def is_paid(self) -> bool:
@@ -450,6 +460,9 @@ def _trade_record(node: Mapping[str, Any]) -> TradeRecord:
         trade_status=_text(node, "trade_status"),
         total_amount_cents=cents_from_yuan(_text(node, "total_amount")),
         currency_ok=_currency_ok(node),
+        gmt_payment=_text(node, "gmt_payment"),
+        gmt_refund=_text(node, "gmt_refund"),
+        refund_fee=_text(node, "refund_fee"),
     )
 
 

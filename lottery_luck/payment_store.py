@@ -298,12 +298,13 @@ def release_used_order(connection: Any, order_no: str, *, now: datetime | None =
 
 
 def mark_refunded(connection: Any, order_no: str, *, now: datetime | None = None) -> bool:
-    """已支付或已使用的订单收到退款关闭。退过的再次标记也算成功。"""
+    """订单收到退款关闭。待付订单也可标退款：说明付过款后退了，之后的成功通知不再入账。
+    退过的再次标记也算成功。"""
     return _stamp_column(
         connection,
         order_no,
         column="refunded_at",
-        where="status IN ('paid', 'used')",
+        where="status IN ('pending', 'paid', 'used')",
         now=now,
     )
 

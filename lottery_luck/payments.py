@@ -320,6 +320,10 @@ def settle_trade(
         return True
     if current.get("status") in {STATUS_PAID, STATUS_USED} and stored_trade_no == record.trade_no:
         return True
+    if current.get("refunded_at"):
+        # 已退款的订单不再入账。应答 success，让支付宝停止重试。
+        LOGGER.warning("payment arrived for a refunded order order_no=%s; not settled", order["order_no"])
+        return True
     LOGGER.error(
         "payment order remained unsettled order_no=%s status=%s",
         order["order_no"],
@@ -345,7 +349,7 @@ def handle_notification(
         LOGGER.error("alipay notification for unknown order order_no=%s", record.out_trade_no)
         return False
     if record.trade_status == "TRADE_CLOSED":
-        _close_or_refund(repo, order, now)
+        _close_or_refund(repo, order, record, now)
         return True
     if not record.is_paid:
         # WAIT_BUYER_PAY 等尚未付款的通知：确认收到，不入账。
@@ -353,11 +357,26 @@ def handle_notification(
     return settle_trade(repo, order, record, now)
 
 
-def _close_or_refund(repo: Any, order: Mapping[str, Any], now: datetime) -> None:
+def _close_or_refund(
+    repo: Any,
+    order: Mapping[str, Any],
+    record: TradeRecord,
+    now: datetime,
+) -> None:
+    """交易关闭。付过款再退款的标退款（待付订单也标，防止之后重试的成功通知入账）；
+    没有付款痕迹的待付订单只标关闭，之后真的到账仍可入账。"""
     status = str(order.get("status") or "")
     order_no = str(order["order_no"])
-    if status in {STATUS_PAID, STATUS_USED}:
+    stored_trade_no = str(order.get("alipay_trade_no") or "")
+    if record.trade_no and stored_trade_no and record.trade_no != stored_trade_no:
+        LOGGER.warning(
+            "alipay close notice names another trade_no order_no=%s; not marked refunded",
+            order_no,
+        )
+        return
+    if status in {STATUS_PAID, STATUS_USED} or (status == STATUS_PENDING and record.shows_payment):
         repo.mark_payment_order_refunded(order_no, now=now)
+        LOGGER.info("payment order refunded order_no=%s status=%s", order_no, status)
         return
     if status == STATUS_PENDING:
         repo.mark_payment_order_closed(order_no, now=now)
