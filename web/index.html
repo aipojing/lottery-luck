@@ -5,8 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>数运合参 · 玄金私享盘</title>
     <link rel="icon" href="./favicon.ico" sizes="32x32" />
-    <link rel="stylesheet" href="./styles.css?v=20261210-oracle" />
+    <link rel="stylesheet" href="./styles.css?v=20261210-layers" />
     <link rel="stylesheet" href="./motion.css?v=20260712-cinematic-v1" />
+    <link rel="stylesheet" href="./result-sections.css?v=20261210-layers" />
   </head>
   <body class="home-page">
     <noscript>
@@ -278,172 +279,37 @@
       </form>
 
       <div class="prediction-results" id="predictionResults" hidden>
-      <section class="fortune-ritual-panel" data-motion-reveal aria-label="今日财签与起盘过程">
-        <article class="daily-fortune-sign" id="dailyFortuneSign" aria-live="polite">
-          <div>
-            <p class="section-kicker">今日财签</p>
-            <strong>今日财位、旺时和宜避尾数</strong>
-          </div>
-          <div class="fortune-sign-tags" aria-label="财签标签">
-            <span>今日财位</span>
-            <span>今日旺时</span>
-            <span>宜避尾数</span>
-          </div>
-        </article>
-        <article class="ritual-panel" aria-label="起盘过程">
+      <section class="fortune-ritual-panel" aria-label="起盘过程">
+        <article class="ritual-panel">
           <div class="basis-head">
-            <p>起盘过程</p>
+            <p>正在起盘</p>
             <span id="ritualStatus">本次起盘步骤</span>
           </div>
-          <div
-            class="ritual-progress"
-            id="ritualProgress"
-            aria-hidden="true"
-            style="--ritual-progress: 0"
-          ></div>
-          <div class="ritual-steps" id="ritualSteps" aria-live="polite">
-            <div class="ritual-step">
-              <span>1</span>
-              <strong>定本命财盘</strong>
-              <small>按个人信息确定基础盘。</small>
-            </div>
-          </div>
+          <div class="ritual-progress" id="ritualProgress" aria-hidden="true"></div>
+          <div class="ritual-steps" id="ritualSteps" aria-live="polite"></div>
         </article>
       </section>
 
-      <section class="fortune-hook" data-motion-reveal aria-label="今日财势">
-        <div class="fortune-hook-copy">
-          <p class="section-kicker">今日财势</p>
-          <h2 id="fortuneHeadline">本次结果已清空</h2>
-          <p id="fortuneSubline">重新填写信息即可生成新的参考。</p>
-          <div class="fortune-tags" id="fortuneTags">
-            <span>本命财格</span>
-            <span>今日宜忌</span>
-          </div>
+      <section class="result-verdict" id="resultVerdict" data-motion-reveal aria-labelledby="resultVerdictTitle">
+        <header class="verdict-head">
+          <p class="section-kicker">起盘结论</p>
+          <h2 id="resultVerdictTitle">这组号码怎么看</h2>
+        </header>
+        <div class="verdict-grid">
+          <article class="verdict-block verdict-what">
+            <h3>这组号码是什么</h3>
+            <p id="verdictWhat"></p>
+          </article>
+          <article class="verdict-block verdict-day" id="verdictDayBlock">
+            <h3>那天运势怎么样</h3>
+            <p class="verdict-headline" id="verdictDayHeadline"></p>
+            <p class="verdict-pattern" id="verdictDayPattern"></p>
+          </article>
+          <article class="verdict-block verdict-use" id="verdictUseBlock">
+            <h3>这组号码怎么用</h3>
+            <ul class="verdict-tips" id="verdictUse"></ul>
+          </article>
         </div>
-        <dl class="fortune-profile" id="metaphysicsProfile">
-          <div>
-            <dt>本命财格</dt>
-            <dd>--</dd>
-          </div>
-          <div>
-            <dt>今日宜忌</dt>
-            <dd>--</dd>
-          </div>
-          <div>
-            <dt>取号逻辑</dt>
-            <dd>--</dd>
-          </div>
-        </dl>
-        <div class="avoid-panel">
-          <span>本期避开</span>
-          <div class="avoid-list" id="avoidNumbers">--</div>
-        </div>
-      </section>
-
-      <section class="master-ritual-panel" data-motion-reveal aria-label="取号思路">
-        <div class="basis-head">
-          <p>取号思路</p>
-          <span>这组号码是怎么来的</span>
-        </div>
-        <div class="master-ritual" id="masterRitual" aria-live="polite">
-          <strong>本次暂无取号说明。</strong>
-          <p>重新起盘后查看完整思路。</p>
-        </div>
-      </section>
-
-      <section class="credibility-panel" data-motion-reveal aria-label="为什么是这组号码">
-        <div class="basis-head">
-          <p>为什么是这组号码</p>
-          <span>依据逐项展开</span>
-        </div>
-        <ol class="credibility-chain" id="credibilityChain">
-          <li>本次暂无详细依据。</li>
-        </ol>
-      </section>
-
-      <section class="interpretation-panel" data-motion-reveal aria-label="今日解读">
-        <div class="basis-head">
-          <p>今日解读</p>
-          <span>一句话重点</span>
-        </div>
-        <div class="interpretation-layers" id="interpretationLayers">
-          <strong>本次暂无解读。</strong>
-          <p>重新起盘后查看完整内容。</p>
-        </div>
-      </section>
-
-      <section class="formula-strip" aria-label="计算构成" hidden>
-        <div class="formula-item">
-          <span class="formula-icon" aria-hidden="true">命</span>
-          <span>个人时空 40%</span>
-        </div>
-        <span class="formula-dot" aria-hidden="true"></span>
-        <div class="formula-item">
-          <span class="formula-icon" aria-hidden="true">AI</span>
-          <span>命理合参 25%</span>
-        </div>
-        <span class="formula-dot" aria-hidden="true"></span>
-        <div class="formula-item">
-          <span class="formula-icon" aria-hidden="true">择</span>
-          <span>开奖日运势 20%</span>
-        </div>
-        <span class="formula-dot" aria-hidden="true"></span>
-        <div class="formula-item">
-          <span class="formula-icon" aria-hidden="true">数</span>
-          <span>数据托底 15%</span>
-        </div>
-      </section>
-
-      <section class="hot-reference" data-motion-reveal aria-label="近期数据参考">
-        <div class="reference-rule" aria-hidden="true"></div>
-        <p>近期数据参考</p>
-        <div class="mini-number-row" id="hotNumbers">--</div>
-      </section>
-
-      <section class="basis-grid" data-motion-reveal aria-label="推荐依据">
-        <article class="basis-card">
-          <div class="basis-head">
-            <p>号码参考</p>
-            <span id="drawCount">近期走势</span>
-          </div>
-          <dl class="basis-list">
-            <div>
-              <dt>热号参考</dt>
-              <dd id="historyHotText">--</dd>
-            </div>
-            <div>
-              <dt>冷号避让</dt>
-              <dd id="coldNumbers">--</dd>
-            </div>
-          </dl>
-        </article>
-
-        <article class="basis-card">
-          <div class="basis-head">
-            <p>玄学解读</p>
-            <span id="aiState">命盘合参</span>
-          </div>
-          <p class="basis-copy" id="personalBasis">本次暂无运势说明。</p>
-        </article>
-
-        <article class="basis-card recent">
-          <div class="basis-head">
-            <p>近期开奖</p>
-            <span>开奖记录</span>
-          </div>
-          <ol id="recentDraws"></ol>
-        </article>
-      </section>
-
-      <section class="reason-panel" data-motion-reveal aria-label="每个号码的含义">
-        <div class="basis-head">
-          <p>每个号码的含义</p>
-          <span>逐个说明</span>
-        </div>
-        <ul class="reason-list" id="numberReasons">
-          <li>本次暂无号码说明。</li>
-        </ul>
       </section>
 
       <section class="prediction-actions" id="predictionActions" aria-label="福彩3D方案动作" hidden>
@@ -454,28 +320,67 @@
         </div>
         <p class="plan-save-status" id="planSaveStatus" role="status">尚未保存</p>
       </section>
-      </div>
 
-      <section class="profile-calendar-panel" data-motion-reveal aria-label="我的记录" hidden>
-        <article>
-          <div class="basis-head">
-            <p>我的记录</p>
-            <span>本机保存</span>
-          </div>
-          <div class="profile-book" id="profileBook">
-            <p class="empty-state">生成后自动沉淀个人财运档案。</p>
-          </div>
-        </article>
-        <article>
-          <div class="basis-head">
-            <p>近期开奖日</p>
-            <span>日期参考</span>
-          </div>
-          <div class="daily-fortune-calendar" id="dailyFortuneCalendar">
-            <p class="empty-state">生成后展示未来开奖日气口。</p>
-          </div>
-        </article>
-      </section>
+      <details class="result-layer" id="howDetails" data-motion-reveal>
+        <summary>
+          <span class="layer-title">这组号码是怎么来的？</span>
+          <span class="layer-meta" id="howSummaryMeta"></span>
+        </summary>
+        <div class="layer-body">
+          <p class="how-intro" id="howIntro"></p>
+          <section class="how-block" id="howSourcesBlock" aria-labelledby="howSourcesTitle">
+            <h3 id="howSourcesTitle">由哪几部分合起来</h3>
+            <div class="source-bar" id="sourceBar" aria-hidden="true"></div>
+            <ul class="source-list" id="sourceList"></ul>
+            <p class="source-mode" id="sourceModeNote"></p>
+          </section>
+          <section class="how-block" id="howStepsBlock" aria-labelledby="howStepsTitle">
+            <h3 id="howStepsTitle">一步步是怎么算的</h3>
+            <ol class="how-steps" id="howSteps"></ol>
+          </section>
+          <section class="how-block" id="howReasonsBlock" aria-labelledby="howReasonsTitle">
+            <h3 id="howReasonsTitle">每个号码为什么入选</h3>
+            <ul class="reason-list" id="numberReasons"></ul>
+          </section>
+        </div>
+      </details>
+
+      <details class="result-layer" id="referenceDetails" data-motion-reveal>
+        <summary>
+          <span class="layer-title">参考资料</span>
+          <span class="layer-meta" id="referenceSummaryMeta"></span>
+        </summary>
+        <div class="layer-body reference-grid">
+          <section class="ref-block" id="refHotColdBlock" aria-labelledby="refHotColdTitle">
+            <h3 id="refHotColdTitle">近期热号和冷号</h3>
+            <dl class="ref-list">
+              <div>
+                <dt>热号（近期出得多）</dt>
+                <dd id="historyHotText"></dd>
+              </div>
+              <div>
+                <dt>冷号（近期出得少）</dt>
+                <dd id="coldNumbers"></dd>
+              </div>
+            </dl>
+          </section>
+          <section class="ref-block" id="refDrawsBlock" aria-labelledby="refDrawsTitle">
+            <h3 id="refDrawsTitle">最近开奖记录</h3>
+            <ol class="ref-draws" id="recentDraws"></ol>
+          </section>
+          <section class="ref-block" id="refCalendarBlock" aria-labelledby="refCalendarTitle">
+            <h3 id="refCalendarTitle">未来几个开奖日对比</h3>
+            <div class="daily-fortune-calendar" id="dailyFortuneCalendar"></div>
+            <p class="ref-note">推荐日是这几天里与你生辰最合的一天；只比较相合程度，仅供娱乐。</p>
+          </section>
+          <section class="ref-block" id="refProfileBlock" aria-labelledby="refProfileTitle">
+            <h3 id="refProfileTitle">我的记录</h3>
+            <div class="profile-book" id="profileBook"></div>
+            <p class="ref-note">只保存在这台设备的浏览器里。</p>
+          </section>
+        </div>
+      </details>
+      </div>
 
       <footer class="site-footer">
         <span>仅供娱乐参考，请理性参与。</span>
@@ -513,10 +418,13 @@
     <script src="./request-deadline.js?v=20261209-ux" defer></script>
     <script src="./fortune-history.js?v=20261209-ux" defer></script>
     <script src="./payment.js?v=20261210-pending" defer></script>
-    <script src="./motion.js?v=20261210-oracle" defer></script>
+    <script src="./motion.js?v=20261210-layers" defer></script>
     <script src="./product-client.js?v=20261209-client-id" defer></script>
     <script src="./paid-result.js?v=20261209-paid-result" defer></script>
     <script src="./oracle-copy.js?v=20261210-oracle" defer></script>
-    <script src="./app.js?v=20261210-oracle" defer></script>
+    <script src="./result-copy.js?v=20261210-layers" defer></script>
+    <script src="./result-explain.js?v=20261210-layers" defer></script>
+    <script src="./result-sections.js?v=20261210-layers" defer></script>
+    <script src="./app.js?v=20261210-layers" defer></script>
   </body>
 </html>

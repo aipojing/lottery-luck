@@ -96,19 +96,20 @@ const MAIN_COUNTS = Object.fromEntries(
   Object.entries(DEMO_GAME_RULES).map(([key, rule]) => [key, rule.main_count]),
 );
 const DEFAULT_DAILY_FORTUNE_SIGN = {
-  headline: "今日财签待起，起盘后显示今日财位、旺时和宜避尾数。",
+  headline: "开奖日财签待起，起盘后显示当天财位、旺时和宜避尾数。",
   direction: "",
   lucky_hour: "待定",
   lucky_tails: [],
   avoid_tails: [],
   tags: ["财位待起", "旺时待起", "尾数待起"],
 };
+// 起盘进行中的步骤：与结果区「这组号码是怎么来的」用同一套白话标题。
 const DEFAULT_RITUAL_STEPS = [
-  { key: "wealth_pattern", label: "定本命财盘", summary: "折算个人时空底盘。" },
-  { key: "fortune_direction", label: "定今日财局", summary: "校准开奖日气口。" },
-  { key: "fortune_eye", label: "取财眼尾数", summary: "锁定喜用尾数。" },
-  { key: "avoid_clash", label: "避冲煞号", summary: "排除本期冲位。" },
-  { key: "final_numbers", label: "落财运号", summary: "收束为本组号码。" },
+  { key: "wealth_pattern", label: "算你的生辰底盘", summary: "按生辰折算底盘。" },
+  { key: "fortune_direction", label: "看开奖日运势", summary: "核对推荐开奖日的运势。" },
+  { key: "fortune_eye", label: "选合适的尾数", summary: "挑出对你有利的尾数。" },
+  { key: "avoid_clash", label: "排除相冲的号", summary: "避开与你相冲的号。" },
+  { key: "final_numbers", label: "定下这组号", summary: "收成这一组号码。" },
 ];
 
 const DEMO_GAMES = [
@@ -344,34 +345,15 @@ const els = {
   submitButton: document.querySelector("#submitButton"),
   generateFeedback: document.querySelector("#generateFeedback"),
   fortuneModeOptions: document.querySelector("#fortuneModeOptions"),
-  drawCount: document.querySelector("#drawCount"),
-  hotNumbers: document.querySelector("#hotNumbers"),
-  historyHotText: document.querySelector("#historyHotText"),
-  coldNumbers: document.querySelector("#coldNumbers"),
-  aiState: document.querySelector("#aiState"),
-  personalBasis: document.querySelector("#personalBasis"),
-  fortuneHeadline: document.querySelector("#fortuneHeadline"),
-  fortuneSubline: document.querySelector("#fortuneSubline"),
-  fortuneTags: document.querySelector("#fortuneTags"),
-  metaphysicsProfile: document.querySelector("#metaphysicsProfile"),
-  avoidNumbers: document.querySelector("#avoidNumbers"),
-  masterRitual: document.querySelector("#masterRitual"),
   fortuneRitualPanel: document.querySelector(".fortune-ritual-panel"),
-  dailyFortuneSign: document.querySelector("#dailyFortuneSign"),
   ritualStatus: document.querySelector("#ritualStatus"),
   ritualProgress: document.querySelector("#ritualProgress"),
   ritualSteps: document.querySelector("#ritualSteps"),
-  credibilityChain: document.querySelector("#credibilityChain"),
-  interpretationLayers: document.querySelector("#interpretationLayers"),
-  numberReasons: document.querySelector("#numberReasons"),
   profileBook: document.querySelector("#profileBook"),
-  dailyFortuneCalendar: document.querySelector("#dailyFortuneCalendar"),
-  recentDraws: document.querySelector("#recentDraws"),
   disclaimer: document.querySelector("#disclaimer"),
   fortuneHistory: document.querySelector("#fortuneHistory"),
   recentProfiles: document.querySelector("#recentProfiles"),
   recentProfileList: document.querySelector("#recentProfileList"),
-  profileCalendarPanel: document.querySelector(".profile-calendar-panel"),
   historyQuickButton: document.querySelector("#historyQuickButton"),
   historyQuickCount: document.querySelector("#historyQuickCount"),
   historyDialog: document.querySelector("#historyDialog"),
@@ -1293,7 +1275,10 @@ function normalizePredictionPayload(payload) {
   return {
     ...data,
     daily_fortune_sign: normalizeDailyFortuneSign(data.daily_fortune_sign),
-    ritual_steps: normalizeRitualSteps(data.ritual_steps),
+    // 后端没给步骤时保持为空，结果区不拿占位步骤冒充真实推演。
+    ritual_steps: Array.isArray(data.ritual_steps) && data.ritual_steps.length
+      ? normalizeRitualSteps(data.ritual_steps)
+      : [],
     master_ritual: normalizeMasterRitual(data.master_ritual),
     avoid_reasons: avoidReasons,
   };
@@ -1470,29 +1455,6 @@ function normalizeMasterRitual(masterRitual) {
   };
 }
 
-function renderDailyFortuneSign(sign) {
-  if (!els.dailyFortuneSign) return;
-  const data = normalizeDailyFortuneSign(sign);
-  els.dailyFortuneSign.replaceChildren();
-
-  const copy = document.createElement("div");
-  const kicker = document.createElement("p");
-  kicker.className = "section-kicker";
-  kicker.textContent = "今日财签";
-  const headline = document.createElement("strong");
-  headline.textContent = data.headline;
-  copy.append(kicker, headline);
-
-  const tagWrap = document.createElement("div");
-  tagWrap.className = "fortune-sign-tags";
-  data.tags.slice(0, 3).forEach((tag) => {
-    const chip = document.createElement("span");
-    chip.textContent = tag;
-    tagWrap.append(chip);
-  });
-  els.dailyFortuneSign.append(copy, tagWrap);
-}
-
 function renderRitualSteps(steps, activeIndex = Number.MAX_SAFE_INTEGER) {
   if (!els.ritualSteps) return;
   const rows = normalizeRitualSteps(steps);
@@ -1531,14 +1493,13 @@ function startRitualPreview(shouldContinue = () => true) {
     els.predictionResults.hidden = false;
     els.predictionResults.classList.add("is-generating");
   }
-  renderDailyFortuneSign(DEFAULT_DAILY_FORTUNE_SIGN);
   setRitualState("running", "正在起盘 · 校准财运盘", 8);
   renderRitualSteps(DEFAULT_RITUAL_STEPS, 0);
 }
 
 function flashResultPanels(userInitiated) {
   if (!userInitiated) return;
-  [els.oracleBoard, document.querySelector(".fortune-hook")].forEach((panel) => {
+  [els.oracleBoard, document.querySelector("#resultVerdict")].forEach((panel) => {
     if (!panel) return;
     panel.classList.remove("result-refreshed");
     panel.getBoundingClientRect();
@@ -1693,217 +1654,19 @@ function renderPrediction(payload) {
     els.numberBalls.append(empty);
   }
 
-  const basis = payload.history_basis || {};
-  els.drawCount.textContent = "近期走势";
-  renderMiniNumbers(els.hotNumbers, basis.hot_main, special);
-  els.historyHotText.textContent = formatNumberList(basis.hot_main);
-  els.coldNumbers.textContent = formatNumberList(basis.cold_main);
-
-  els.aiState.textContent = "命盘合参";
-  const ritual = payload.ritual_summary || "财运合参完成：使用个人时空与开奖日气口生成推荐号。";
-  const profile = payload.metaphysics_profile || {};
-  const profileSummary = profile.wealth_pattern
-    ? `${profile.wealth_pattern}：${profile.reading || "以个人时空推导本期财气。"} ${profile.selection_rule || ""}`
-    : ritual;
-  els.personalBasis.textContent = profileSummary;
-  renderDailyFortuneSign(payload.daily_fortune_sign);
-  renderRitualSteps(payload.ritual_steps);
-  renderFortuneHook(payload);
-  renderMasterRitual(payload.master_ritual);
-  renderCredibilityChain(payload.credibility_chain);
-  renderInterpretationLayers(payload.interpretation_layers);
-  renderNumberReasons(payload.number_reasons, main, special);
-
-  renderRecentDraws(payload.recent_draws || []);
+  renderResultSections(payload);
   els.disclaimer.textContent = payload.disclaimer || "仅供娱乐参考，请理性看待结果。";
   if (state.analysisPayload) renderAnalysis(state.analysisPayload);
 }
 
-function formatTailEntry(entry) {
-  if (!entry || typeof entry !== "object") return "";
-  const tail = entry.tail === undefined ? "" : String(entry.tail);
-  const label = entry.element_label ? `${entry.element_label}尾` : "尾";
-  return tail ? `${tail}${label}` : "";
-}
-
-function renderMasterRitual(masterRitual) {
-  if (!els.masterRitual) return;
-  const data = normalizeMasterRitual(masterRitual);
-  els.masterRitual.replaceChildren();
-
-  const verdict = document.createElement("strong");
-  verdict.textContent = data.verdict;
-  const opening = document.createElement("p");
-  opening.textContent = data.opening;
-  els.masterRitual.append(verdict, opening);
-
-  const steps = Array.isArray(data.steps) ? data.steps : [];
-  if (steps.length) {
-    const list = document.createElement("ol");
-    list.className = "master-ritual-steps";
-    steps.forEach((step) => {
-      const item = document.createElement("li");
-      const label = document.createElement("span");
-      label.textContent = step.label || "起盘节点";
-      const value = document.createElement("b");
-      value.textContent = step.value || "--";
-      const detail = document.createElement("small");
-      detail.textContent = step.detail || "";
-      item.append(label, value, detail);
-      list.append(item);
-    });
-    els.masterRitual.append(list);
-  }
-
-  const favorable = data.tail_map.favorable.map(formatTailEntry).filter(Boolean);
-  const avoid = data.tail_map.avoid.map(formatTailEntry).filter(Boolean);
-  if (favorable.length || avoid.length) {
-    const tailLine = document.createElement("div");
-    tailLine.className = "master-tail-map";
-    const favorableText = document.createElement("span");
-    favorableText.textContent = `喜用尾数 ${favorable.join("、") || "--"}`;
-    const avoidText = document.createElement("span");
-    avoidText.textContent = `避开尾数 ${avoid.join("、") || "--"}`;
-    tailLine.append(favorableText, avoidText);
-    els.masterRitual.append(tailLine);
-  }
-}
-
-function renderCredibilityChain(chain) {
-  if (!els.credibilityChain) return;
-  const items = Array.isArray(chain) ? chain : [];
-  els.credibilityChain.replaceChildren();
-  if (!items.length) {
-    const empty = document.createElement("li");
-    empty.textContent = "本次暂无详细依据。";
-    els.credibilityChain.append(empty);
-    return;
-  }
-  items.forEach((item) => {
-    const row = document.createElement("li");
-    const title = document.createElement("strong");
-    title.textContent = item.title || "合参节点";
-    const text = document.createElement("span");
-    text.textContent = item.text || "--";
-    const detail = document.createElement("small");
-    detail.textContent = item.detail || "";
-    row.append(title, text, detail);
-    els.credibilityChain.append(row);
-  });
-}
-
-function renderInterpretationLayers(layers) {
-  if (!els.interpretationLayers) return;
-  els.interpretationLayers.replaceChildren();
-  const shortHook = document.createElement("strong");
-  shortHook.textContent = layers?.short_hook || "本次暂无解读。";
-  const longReading = document.createElement("p");
-  longReading.textContent = layers?.long_reading || "重新起盘后查看完整内容。";
-  els.interpretationLayers.append(shortHook, longReading);
-}
-
-function renderFortuneHook(payload) {
-  if (!els.fortuneHeadline || !els.metaphysicsProfile || !els.avoidNumbers) return;
-  const hook = payload?.fortune_hook || {};
-  const profile = payload?.metaphysics_profile || {};
-
-  els.fortuneHeadline.textContent = hook.headline || "本次结果已清空";
-  els.fortuneSubline.textContent = hook.subline || "重新填写信息即可生成新的参考。";
-
-  els.fortuneTags.replaceChildren();
-  const tags = Array.isArray(hook.tags) && hook.tags.length
-    ? hook.tags
-    : ["本命财格", "今日宜忌", "避开号"];
-  tags.slice(0, 4).forEach((tag) => {
-    const chip = document.createElement("span");
-    chip.textContent = tag;
-    els.fortuneTags.append(chip);
-  });
-
-  const entries = [
-    ["本命财格", profile.wealth_pattern || "--"],
-    ["喜用取数", profile.favorable_element_labels ? `${profile.favorable_element_labels}入局` : "--"],
-    ["今日宜忌", profile.day_advice || "--"],
-    ["取号逻辑", profile.selection_rule || "--"],
-  ];
-  els.metaphysicsProfile.replaceChildren();
-  entries.forEach(([label, value]) => {
-    const row = document.createElement("div");
-    const dt = document.createElement("dt");
-    const dd = document.createElement("dd");
-    dt.textContent = label;
-    dd.textContent = value;
-    row.append(dt, dd);
-    els.metaphysicsProfile.append(row);
-  });
-
-  els.avoidNumbers.replaceChildren();
-  const avoidNumbers = Array.isArray(payload?.avoid_numbers) ? payload.avoid_numbers : [];
-  if (!avoidNumbers.length) {
-    els.avoidNumbers.textContent = "--";
-    return;
-  }
-  avoidNumbers.slice(0, 4).forEach((item) => {
-    const chip = document.createElement("span");
-    chip.className = "avoid-chip";
-    const number = document.createElement("b");
-    number.textContent = padNumber(item.number);
-    const reason = document.createElement("small");
-    reason.textContent = item.reason || "本期先不入局";
-    chip.append(number, reason);
-    els.avoidNumbers.append(chip);
-  });
-}
-
-function renderNumberReasons(reasonPayload, main, special) {
-  if (!els.numberReasons) return;
-  const mainReasons = Array.isArray(reasonPayload?.main)
-    ? reasonPayload.main
-    : main.map((number) => ({
-        number,
-        role: "主号",
-        text: "个人时空入局，配合开奖日气口，作为主号财运参考。",
-      }));
-  const specialReasons = Array.isArray(reasonPayload?.special)
-    ? reasonPayload.special
-    : special.map((number) => ({
-        number,
-        role: "财眼",
-        text: "用作财眼收束，平衡整组号码的财气。",
-      }));
-  const items = [...mainReasons, ...specialReasons];
-  els.numberReasons.replaceChildren();
-  if (!items.length) {
-    const empty = document.createElement("li");
-    empty.textContent = "本次暂无号码说明。";
-    els.numberReasons.append(empty);
-    return;
-  }
-  items.forEach((item) => {
-    const row = document.createElement("li");
-    const number = document.createElement("b");
-    number.textContent = padNumber(item.number);
-    const body = document.createElement("div");
-    body.className = "reason-body";
-    const meta = document.createElement("p");
-    meta.className = "reason-meta";
-    const title = item.position_label || item.role || "号码";
-    const element = item.element_label ? ` · ${item.element_label}数` : "";
-    meta.textContent = `${title}${element}`;
-    const lines = Array.isArray(item.lines) && item.lines.length
-      ? item.lines
-      : [item.text || `${item.role || "号码"}财运参考。`];
-    const list = document.createElement("ul");
-    list.className = "reason-lines";
-    lines.forEach((line) => {
-      const lineItem = document.createElement("li");
-      lineItem.textContent = line;
-      list.append(lineItem);
-    });
-    body.append(meta, list);
-    row.append(number, body);
-    els.numberReasons.append(row);
-  });
+// 三层说明（结论卡 / 这组号码是怎么来的 / 参考资料）的文案与渲染在
+// result-copy.js、result-explain.js、result-sections.js；新结果默认折叠第二、三层。
+function renderResultSections(payload) {
+  const sections = window.LotteryResultSections;
+  const explain = window.LotteryResultExplain;
+  if (!sections || !explain) return;
+  sections.clear();
+  sections.render(explain.buildResultModel(payload, { gameLabel: GAME_LABELS[payload.game_key] || "" }));
 }
 
 function appendBall(number, className) {
@@ -1911,44 +1674,6 @@ function appendBall(number, className) {
   ball.className = className;
   ball.textContent = padNumber(number);
   els.numberBalls.append(ball);
-}
-
-function formatNumberList(values) {
-  if (!Array.isArray(values) || !values.length) return "--";
-  return values.map(padNumber).join(" / ");
-}
-
-function renderMiniNumbers(container, values, specialValues = []) {
-  container.replaceChildren();
-  const list = Array.isArray(values) ? values.slice(0, 9) : [];
-  specialValues.slice(0, 1).forEach((number) => list.splice(2, 0, { value: number, special: true }));
-  if (!list.length) {
-    container.textContent = "--";
-    return;
-  }
-  list.forEach((item) => {
-    const value = typeof item === "object" ? item.value : item;
-    const chip = document.createElement("span");
-    chip.className = `mini-chip${typeof item === "object" && item.special ? " special" : ""}`;
-    chip.textContent = padNumber(value);
-    container.append(chip);
-  });
-}
-
-function renderRecentDraws(draws) {
-  els.recentDraws.replaceChildren();
-  draws.slice(0, 4).forEach((draw) => {
-    const item = document.createElement("li");
-    const red = draw.red_numbers || (draw.numbers?.main || []).join(",");
-    const blue = draw.blue_number ? ` + ${draw.blue_number}` : "";
-    item.textContent = `${draw.draw_date || "--"} 第${draw.issue || "--"}期：${red}${blue}`;
-    els.recentDraws.append(item);
-  });
-  if (!els.recentDraws.children.length) {
-    const item = document.createElement("li");
-    item.textContent = "暂无近期开奖数据。";
-    els.recentDraws.append(item);
-  }
 }
 
 function renderAnalysisWindowTabs() {
@@ -2354,20 +2079,8 @@ function renderIdlePrediction() {
   els.fortuneNumber.textContent = "";
   renderIdleOracleHeader();
   els.numberBalls.replaceChildren();
-  els.drawCount.textContent = "近期走势";
-  renderMiniNumbers(els.hotNumbers, [], []);
-  els.historyHotText.textContent = "--";
-  els.coldNumbers.textContent = "--";
-  els.aiState.textContent = "命盘合参";
-  els.personalBasis.textContent = "本次暂无运势说明。";
-  renderDailyFortuneSign(DEFAULT_DAILY_FORTUNE_SIGN);
+  window.LotteryResultSections?.clear();
   renderRitualSteps(DEFAULT_RITUAL_STEPS, -1);
-  renderFortuneHook({});
-  renderMasterRitual(null);
-  renderCredibilityChain([]);
-  renderInterpretationLayers(null);
-  renderNumberReasons(null, [], []);
-  renderRecentDraws([]);
   els.disclaimer.textContent = "仅供娱乐参考，请理性看待结果。";
   setRitualState("idle", "填写资料后开始起盘", 0);
   setGenerateFeedback("");
@@ -2614,7 +2327,7 @@ function inputSummary(request) {
 }
 
 function fortuneSignSummary(sign) {
-  if (!sign || typeof sign !== "object") return "今日财签待补全";
+  if (!sign || typeof sign !== "object") return "开奖日财签待补全";
   const tailText = Array.isArray(sign.lucky_tails) && sign.lucky_tails.length
     ? `宜尾 ${sign.lucky_tails.slice(0, 3).join(" / ")}`
     : "";
@@ -2623,8 +2336,8 @@ function fortuneSignSummary(sign) {
     sign.direction ? `${sign.direction}财位` : "",
     tailText,
   ].filter(Boolean);
-  if (parts.length) return `今日财签 · ${parts.join(" · ")}`;
-  return sign.headline || "今日财签待补全";
+  if (parts.length) return `开奖日财签 · ${parts.join(" · ")}`;
+  return window.LotteryResultCopy?.fixDayWording(sign.headline) || "开奖日财签待补全";
 }
 
 function saveFortuneHistory(payload, request, context = {}) {
@@ -2676,7 +2389,6 @@ function saveFortuneHistory(payload, request, context = {}) {
 function renderFortuneHistory() {
   if (!els.fortuneHistory) return;
   const records = readFortuneHistory();
-  if (els.profileCalendarPanel) els.profileCalendarPanel.hidden = !records.length;
   if (els.historyQuickButton) els.historyQuickButton.hidden = !records.length;
   if (els.historyQuickCount) {
     els.historyQuickCount.textContent = String(records.length);
@@ -2690,7 +2402,6 @@ function renderFortuneHistory() {
     empty.textContent = "暂无生成记录。";
     els.fortuneHistory.append(empty);
     renderProfileBook(records);
-    renderDailyFortuneCalendar(records);
     return;
   }
   records.slice(0, 6).forEach((record) => {
@@ -2728,7 +2439,6 @@ function renderFortuneHistory() {
     els.fortuneHistory.append(card);
   });
   renderProfileBook(records);
-  renderDailyFortuneCalendar(records);
 }
 
 function renderProfileBook(records = readFortuneHistory()) {
@@ -2764,39 +2474,6 @@ function renderProfileBook(records = readFortuneHistory()) {
     dd.textContent = value;
     item.append(dt, dd);
     els.profileBook.append(item);
-  });
-}
-
-// 旧记录里推荐日的标签是「最佳开奖日」，新记录是「推荐开奖日」。
-const BEST_CALENDAR_LABELS = new Set(["推荐开奖日", "最佳开奖日"]);
-
-function renderDailyFortuneCalendar(records = readFortuneHistory()) {
-  if (!els.dailyFortuneCalendar) return;
-  els.dailyFortuneCalendar.replaceChildren();
-  const latest = records[0];
-  const rows = Array.isArray(latest?.fortune_report?.daily_calendar)
-    ? latest.fortune_report.daily_calendar
-    : [];
-  if (!rows.length) {
-    const empty = document.createElement("p");
-    empty.className = "empty-state";
-    empty.textContent = "生成后展示未来开奖日气口。";
-    els.dailyFortuneCalendar.append(empty);
-    return;
-  }
-  rows.slice(0, 5).forEach((row) => {
-    const item = document.createElement("div");
-    const isBest = BEST_CALENDAR_LABELS.has(row.label);
-    item.className = `daily-fortune-item${isBest ? " best" : ""}`;
-    const day = document.createElement("strong");
-    day.textContent = row.draw_date || "--";
-    const meta = document.createElement("span");
-    const label = isBest ? "推荐开奖日" : row.label || "开奖日";
-    meta.textContent = `${label} · ${row.day_mode || "守"}财 · 日运 ${Math.round(Number(row.score || 0))}`;
-    const advice = document.createElement("small");
-    advice.textContent = row.advice || "宜先筛后取，忌临时追热。";
-    item.append(day, meta, advice);
-    els.dailyFortuneCalendar.append(item);
   });
 }
 
@@ -3010,7 +2687,7 @@ async function predict({ userInitiated = false } = {}) {
     if (userInitiated) {
       await motion?.resolve(requestContext, payload.numbers);
       if (!isLatestRequest()) return;
-      renderRitualSteps(payload.ritual_steps);
+      renderRitualSteps(DEFAULT_RITUAL_STEPS);
       setRitualState("complete", "起盘完成 · 财运号已落盘", 100);
     }
     if (!isLatestRequest()) return;

@@ -349,23 +349,23 @@ def test_root_serves_frontend_shell():
     assert "开始起盘" in response.text
     assert "生成模式" in response.text
     assert 'id="predictionResults" hidden' in response.text
-    assert 'id="masterRitual"' in response.text
-    assert "取号思路" in response.text
-    assert 'id="credibilityChain"' in response.text
+    assert 'id="resultVerdict"' in response.text
+    assert "这组号码是什么" in response.text
+    assert "那天运势怎么样" in response.text
+    assert "这组号码怎么用" in response.text
+    assert '<details class="result-layer" id="howDetails"' in response.text
+    assert "这组号码是怎么来的" in response.text
+    assert '<details class="result-layer" id="referenceDetails"' in response.text
+    assert "参考资料" in response.text
     assert 'id="fortuneHistory"' in response.text
     assert "我的历史财运号" in response.text
     assert 'id="profileBook"' in response.text
     assert 'id="dailyFortuneCalendar"' in response.text
     assert "我的记录" in response.text
-    assert "近期开奖日" in response.text
-    assert 'id="dailyFortuneSign"' in response.text
+    assert "未来几个开奖日对比" in response.text
     assert 'id="ritualSteps"' in response.text
-    assert "今日财签" in response.text
     assert "起盘过程" in response.text
-    assert 'id="interpretationLayers"' in response.text
     assert 'id="generateFeedback"' in response.text
-    assert "本命财格" in response.text
-    assert "今日宜忌" in response.text
     assert 'class="header-nav"' in response.text
     assert 'aria-label="页面目录"' in response.text
     assert 'aria-current="page">预测首页' in response.text
@@ -556,11 +556,10 @@ def test_frontend_assets_are_served():
     assert "localStorage" in response.text
     assert "renderFortuneHistory" in response.text
     assert "renderProfileBook" in response.text
-    assert "renderDailyFortuneCalendar" in response.text
     assert "reviewFortuneHistory" in response.text
     assert "/api/review/" in response.text
-    assert "renderMasterRitual" in response.text
-    assert "renderDailyFortuneSign" in response.text
+    assert "renderResultSections" in response.text
+    assert "LotteryResultExplain" in response.text
     assert "renderRitualSteps" in response.text
     assert "daily_fortune_sign" in response.text
     assert "master_ritual" in response.text
@@ -619,7 +618,10 @@ def test_product_client_is_loaded_before_page_scripts():
 HOME_SCRIPT_VERSIONS = {
     "./payment.js?v=": "20261210-pending",
     "./oracle-copy.js?v=": "20261210-oracle",
-    "./app.js?v=": "20261210-oracle",
+    "./result-copy.js?v=": "20261210-layers",
+    "./result-explain.js?v=": "20261210-layers",
+    "./result-sections.js?v=": "20261210-layers",
+    "./app.js?v=": "20261210-layers",
 }
 
 

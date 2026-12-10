@@ -496,6 +496,11 @@ body:has(#threeDToolbox.is-tool-open) .research-view-tabs {
   display: none !important;
 }
 
+/* 起盘进度只在进行中占位；完成后五步收进「这组号码是怎么来的」。 */
+.prediction-results:not(.is-generating) > .fortune-ritual-panel {
+  display: none;
+}
+
 .oracle-board::before,
 .oracle-board::after {
   pointer-events: none;
@@ -1223,7 +1228,7 @@ select {
 
 .fortune-ritual-panel {
   display: grid;
-  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   align-items: stretch;
   width: min(1220px, calc(100% - 76px));

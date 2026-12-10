@@ -227,19 +227,22 @@ def test_history_and_calendar_use_the_same_wording(live_server_url, browser_page
     history_meta = page.locator(".fortune-history-card > span").first.inner_text()
     assert "财运指数 58/100 · 较旺" in history_meta
 
+    # 日历收在「参考资料」里：推荐日只标「推荐」，不再显示写死的「日运 100」，免得和财运指数混淆。
+    page.locator("#referenceDetails > summary").click()
     best = page.locator(".daily-fortune-item.best")
     assert best.count() == 1
-    assert "推荐开奖日" in best.inner_text()
-    assert "日运 100" in best.inner_text()
-    assert "备选日1" in page.locator(".daily-fortune-item").nth(1).inner_text()
+    assert "推荐" in best.inner_text()
+    assert "日运" not in page.locator("#dailyFortuneCalendar").inner_text()
+    assert "备选" in page.locator(".daily-fortune-item").nth(1).inner_text()
 
 
 def test_legacy_calendar_label_still_highlights_best_day(live_server_url, browser_page):
     calendar = [{"draw_date": _days_ahead(2), "label": "最佳开奖日", "day_mode": "守", "score": 100, "advice": ""}]
     _run_ssq_prediction(browser_page, live_server_url, calendar=calendar)
+    browser_page.locator("#referenceDetails > summary").click()
     best = browser_page.locator(".daily-fortune-item.best")
     assert best.count() == 1
-    assert "推荐开奖日" in best.inner_text()
+    assert "推荐" in best.inner_text()
 
 
 def test_static_assets_load_oracle_copy_and_drop_today_title_after_ritual():

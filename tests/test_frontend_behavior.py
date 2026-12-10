@@ -454,7 +454,7 @@ def test_home_only_reveals_result_sections_after_prediction(
     browser_page.reload()
 
     assert browser_page.locator("#predictionResults").is_hidden()
-    assert browser_page.locator(".profile-calendar-panel").is_hidden()
+    assert browser_page.locator("#referenceDetails").is_hidden()
     assert browser_page.locator("#historyQuickButton").is_hidden()
     assert browser_page.locator(".privacy-disclosure").count() == 0
     assert browser_page.locator("#bestDate").inner_text() == "输入生辰，起一盘属于你的号码"
@@ -465,7 +465,8 @@ def test_home_only_reveals_result_sections_after_prediction(
     _complete_3d_prediction(browser_page, live_server_url)
 
     assert browser_page.locator("#predictionResults").is_visible()
-    assert browser_page.locator(".profile-calendar-panel").is_visible()
+    assert browser_page.locator("#referenceDetails").is_visible()
+    assert "累计生成" in browser_page.locator("#profileBook").text_content()
     assert browser_page.locator("#historyQuickButton").is_visible()
     assert browser_page.locator("#historyQuickCount").inner_text() == "1"
 
@@ -6508,7 +6509,7 @@ def test_manual_prediction_makes_ritual_state_visibly_active(
         state="visible",
         timeout=500,
     )
-    assert browser_page.locator(".fortune-hook").is_hidden()
+    assert browser_page.locator("#resultVerdict").is_hidden()
     assert "正在起盘" in browser_page.locator("#ritualStatus").inner_text()
     assert browser_page.locator("#ritualProgress").evaluate(
         "el => Number(el.style.getPropertyValue('--ritual-progress'))"
@@ -6519,9 +6520,12 @@ def test_manual_prediction_makes_ritual_state_visibly_active(
         "() => !document.querySelector('#submitButton').disabled",
         timeout=5000,
     )
-    assert "起盘完成" in browser_page.locator("#ritualStatus").inner_text()
-    assert "测试起盘断语" in browser_page.locator("#masterRitual").inner_text()
-    assert "落财运号" in browser_page.locator("#masterRitual").inner_text()
+    # 完成后进度块不再单独占位，五步收进「这组号码是怎么来的」。
+    assert "起盘完成" in browser_page.locator("#ritualStatus").text_content()
+    assert browser_page.locator(".fortune-ritual-panel").is_hidden()
+    assert "测试长解读" in browser_page.locator("#howIntro").text_content()
+    assert "定下这组号" in browser_page.locator("#howSteps").text_content()
+    assert "测试成号" in browser_page.locator("#howSteps").text_content()
     records = browser_page.evaluate(
         "() => JSON.parse(localStorage.getItem('lotteryLuck.fortuneHistory.v1') || '[]')"
     )
@@ -6578,11 +6582,11 @@ def test_motion_controller_moves_from_running_to_complete(live_server_url, brows
 
 def test_scroll_sections_reveal_once(live_server_url, browser_page):
     _complete_3d_prediction(browser_page, live_server_url)
-    section = browser_page.locator(".master-ritual-panel")
+    section = browser_page.locator("#howDetails")
     assert section.get_attribute("data-motion-reveal") == ""
     section.scroll_into_view_if_needed()
     browser_page.wait_for_function(
-        "() => document.querySelector('.master-ritual-panel').classList.contains('is-revealed')"
+        "() => document.querySelector('#howDetails').classList.contains('is-revealed')"
     )
     assert section.get_attribute("class").count("is-revealed") == 1
 
@@ -6613,7 +6617,7 @@ def test_reveal_sections_stay_visible_when_motion_script_is_blocked(
         """
     )
 
-    assert len(sections) == 10
+    assert len(sections) == 4  # 历史号码入口 + 结论卡 + 两个折叠层
     assert all(section["opacity"] == "1" for section in sections)
     assert all(section["visibility"] == "visible" for section in sections)
 
@@ -6687,15 +6691,15 @@ def test_reveal_is_idempotent_for_repeated_initialization(
         "() => window.FortuneMotion && window.__gamesFetchStarted"
     )
     browser_page.evaluate(
-        "() => document.querySelector('.master-ritual-panel').classList.add('is-revealed')"
+        "() => document.querySelector('#resultVerdict').classList.add('is-revealed')"
     )
     browser_page.wait_for_function(
-        "() => getComputedStyle(document.querySelector('.master-ritual-panel')).opacity === '1'"
+        "() => getComputedStyle(document.querySelector('#resultVerdict')).opacity === '1'"
     )
     result = browser_page.evaluate(
         """
         () => {
-          const section = document.querySelector('.master-ritual-panel');
+          const section = document.querySelector('#resultVerdict');
           window.FortuneMotion.reveal();
           window.FortuneMotion.reveal();
           return {
@@ -6709,7 +6713,7 @@ def test_reveal_is_idempotent_for_repeated_initialization(
     )
 
     assert result["observerCount"] == 1
-    assert result["observeCount"] == 10
+    assert result["observeCount"] == 4
     assert result["className"].count("is-revealed") == 1
     assert result["opacity"] == "1"
 
@@ -7122,7 +7126,7 @@ def test_manual_prediction_starts_ritual_before_slow_api_returns(
                 document.querySelector('.fortune-ritual-panel.is-ritual-running')
                     ?.checkVisibility()
             ),
-            hookVisible: document.querySelector('.fortune-hook').checkVisibility(),
+            hookVisible: document.querySelector('#resultVerdict').checkVisibility(),
             status: document.querySelector('#ritualStatus').textContent,
             progress: Number(
                 document.querySelector('#ritualProgress')
@@ -7197,52 +7201,46 @@ def test_switching_games_resets_result_surfaces_to_idle(
         "() => document.querySelector('#fortuneNumber').textContent === '11 12 13 14 15 16 01'",
         timeout=6000,
     )
-    assert "测试可信链" in browser_page.locator("#credibilityChain").inner_text()
-    assert "测试号码释义" in browser_page.locator("#numberReasons").inner_text()
-    assert "2026070" in browser_page.locator("#recentDraws").inner_text()
+    assert "测试号码释义" in browser_page.locator("#numberReasons").text_content()
+    assert "2026070" in browser_page.locator("#recentDraws").text_content()
+    assert "ssq 测试财签" in browser_page.locator("#resultVerdict").inner_text()
 
     browser_page.locator('button[data-game="dlt"]').click()
     snapshot = browser_page.evaluate(
         """
         () => ({
-          fortuneHeadline: document.querySelector('#fortuneHeadline').textContent,
-          fortuneSubline: document.querySelector('#fortuneSubline').textContent,
-          fortuneTags: Array.from(document.querySelectorAll('#fortuneTags span'))
-            .map((node) => node.textContent),
-          profileValues: Array.from(document.querySelectorAll('#metaphysicsProfile dd'))
-            .map((node) => node.textContent),
-          avoidNumbers: document.querySelector('#avoidNumbers').textContent,
-          masterRitual: document.querySelector('#masterRitual').textContent,
-          credibility: document.querySelector('#credibilityChain').textContent,
-          interpretation: document.querySelector('#interpretationLayers').textContent,
-          hotNumbers: document.querySelector('#hotNumbers').textContent,
+          resultsHidden: document.querySelector('#predictionResults').hidden,
+          verdictWhat: document.querySelector('#verdictWhat').textContent,
+          verdictHeadline: document.querySelector('#verdictDayHeadline').textContent,
+          verdictTips: document.querySelector('#verdictUse').children.length,
+          howIntro: document.querySelector('#howIntro').textContent,
+          howSteps: document.querySelector('#howSteps').children.length,
+          sources: document.querySelector('#sourceList').children.length,
+          numberReasons: document.querySelector('#numberReasons').children.length,
           historyHotText: document.querySelector('#historyHotText').textContent,
           coldNumbers: document.querySelector('#coldNumbers').textContent,
-          aiState: document.querySelector('#aiState').textContent,
-          personalBasis: document.querySelector('#personalBasis').textContent,
-          recentDraws: document.querySelector('#recentDraws').textContent,
-          numberReasons: document.querySelector('#numberReasons').textContent,
+          recentDraws: document.querySelector('#recentDraws').children.length,
+          calendar: document.querySelector('#dailyFortuneCalendar').children.length,
+          openLayers: document.querySelectorAll('#predictionResults details[open]').length,
           disclaimer: document.querySelector('#disclaimer').textContent,
         })
         """
     )
 
     assert snapshot == {
-        "fortuneHeadline": "本次结果已清空",
-        "fortuneSubline": "重新填写信息即可生成新的参考。",
-        "fortuneTags": ["本命财格", "今日宜忌", "避开号"],
-        "profileValues": ["--", "--", "--", "--"],
-        "avoidNumbers": "--",
-        "masterRitual": "本次暂无取号说明。重新起盘后查看完整思路。",
-        "credibility": "本次暂无详细依据。",
-        "interpretation": "本次暂无解读。重新起盘后查看完整内容。",
-        "hotNumbers": "--",
-        "historyHotText": "--",
-        "coldNumbers": "--",
-        "aiState": "命盘合参",
-        "personalBasis": "本次暂无运势说明。",
-        "recentDraws": "暂无近期开奖数据。",
-        "numberReasons": "本次暂无号码说明。",
+        "resultsHidden": True,
+        "verdictWhat": "",
+        "verdictHeadline": "",
+        "verdictTips": 0,
+        "howIntro": "",
+        "howSteps": 0,
+        "sources": 0,
+        "numberReasons": 0,
+        "historyHotText": "",
+        "coldNumbers": "",
+        "recentDraws": 0,
+        "calendar": 0,
+        "openLayers": 0,
         "disclaimer": "仅供娱乐参考，请理性看待结果。",
     }
 
