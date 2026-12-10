@@ -1246,11 +1246,6 @@ select {
     0 0 34px rgba(214, 169, 88, 0.16);
 }
 
-.fortune-ritual-panel.is-ritual-running .daily-fortune-sign {
-  border-color: rgba(255, 225, 142, 0.5);
-}
-
-.daily-fortune-sign,
 .ritual-panel {
   min-width: 0;
   border: 1px solid var(--line-soft);
@@ -1260,59 +1255,12 @@ select {
   padding: 18px;
 }
 
-.daily-fortune-sign {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  overflow: hidden;
-}
-
-.daily-fortune-sign::before {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  background: linear-gradient(180deg, transparent, rgba(255, 225, 139, 0.78), transparent);
-  content: "";
-  box-shadow: 0 0 18px rgba(214, 169, 88, 0.34);
-}
-
-.daily-fortune-sign > div:first-child {
-  min-width: 0;
-}
-
-.daily-fortune-sign strong {
-  display: block;
-  color: var(--gold-pale);
-  font-size: clamp(18px, 1.65vw, 23px);
-  font-weight: 500;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.fortune-sign-tags {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: min(230px, 42%);
-}
-
-.fortune-sign-tags span,
 .ritual-step span {
   border: 1px solid rgba(214, 169, 88, 0.32);
   color: var(--gold-soft);
   background: rgba(214, 169, 88, 0.08);
   font-family:
     "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-}
-
-.fortune-sign-tags span {
-  border-radius: 999px;
-  padding: 6px 10px;
-  font-size: 12px;
-  line-height: 1.3;
 }
 
 .ritual-panel {
@@ -1416,140 +1364,6 @@ select {
   background: linear-gradient(180deg, #fff0b9, #c98b23);
 }
 
-.fortune-hook {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(280px, 0.92fr) minmax(230px, 0.72fr);
-  gap: 26px;
-  align-items: stretch;
-  width: min(1220px, calc(100% - 76px));
-  margin: 30px auto 0;
-  border-top: 1px solid rgba(214, 169, 88, 0.28);
-  border-bottom: 1px solid rgba(214, 169, 88, 0.22);
-  background:
-    radial-gradient(ellipse at 16% 0%, rgba(255, 222, 122, 0.1), transparent 38%),
-    linear-gradient(90deg, transparent, rgba(36, 25, 11, 0.42), transparent);
-  padding: 24px 0;
-}
-
-.fortune-hook::before {
-  position: absolute;
-  left: 0;
-  top: -1px;
-  width: 28%;
-  height: 1px;
-  background: linear-gradient(90deg, rgba(255, 226, 143, 0.75), transparent);
-  content: "";
-  box-shadow: 0 0 18px rgba(214, 169, 88, 0.45);
-}
-
-.fortune-hook-copy {
-  min-width: 0;
-}
-
-.fortune-hook h2 {
-  max-width: 760px;
-  font-size: clamp(24px, 2.4vw, 36px);
-  line-height: 1.28;
-}
-
-.fortune-hook-copy > p:not(.section-kicker) {
-  margin: 12px 0 0;
-  color: #c9a66c;
-  font-family:
-    "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  font-size: 14px;
-  line-height: 1.75;
-}
-
-.fortune-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 16px;
-}
-
-.fortune-tags span {
-  border: 1px solid rgba(214, 169, 88, 0.34);
-  border-radius: 999px;
-  color: var(--gold-soft);
-  background: rgba(7, 6, 4, 0.62);
-  padding: 7px 12px;
-  font-family:
-    "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  font-size: 12px;
-}
-
-.fortune-profile {
-  display: grid;
-  gap: 11px;
-  margin: 0;
-  border-left: 1px solid rgba(214, 169, 88, 0.18);
-  padding-left: 24px;
-}
-
-.fortune-profile div {
-  display: grid;
-  gap: 5px;
-}
-
-.fortune-profile dd {
-  color: #d8bd7e;
-  font-family:
-    "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  font-size: 13px;
-  line-height: 1.55;
-}
-
-.avoid-panel {
-  display: grid;
-  align-content: start;
-  gap: 12px;
-  min-width: 0;
-  border-left: 1px solid rgba(214, 169, 88, 0.18);
-  padding-left: 24px;
-}
-
-.avoid-panel > span {
-  color: var(--gold);
-  font-size: 15px;
-}
-
-.avoid-list {
-  display: grid;
-  gap: 8px;
-  color: #b99a61;
-  font-family:
-    "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  font-size: 13px;
-}
-
-.avoid-chip {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
-  gap: 9px;
-  align-items: start;
-}
-
-.avoid-chip b {
-  display: inline-grid;
-  place-items: center;
-  width: 31px;
-  height: 31px;
-  border: 1px solid rgba(214, 169, 88, 0.45);
-  border-radius: 50%;
-  color: var(--gold-soft);
-  background: rgba(7, 6, 4, 0.74);
-  font-weight: 500;
-  line-height: 1;
-}
-
-.avoid-chip small {
-  color: #a9864e;
-  font-size: 12px;
-  line-height: 1.55;
-}
-
 .master-ritual-panel {
   width: min(1220px, calc(100% - 76px));
   margin: 18px auto 0;
@@ -1650,197 +1464,6 @@ select {
   font-size: 12px;
 }
 
-.credibility-panel {
-  width: min(1220px, calc(100% - 76px));
-  margin: 18px auto 0;
-  border: 1px solid var(--line-soft);
-  background:
-    linear-gradient(180deg, rgba(26, 19, 10, 0.46), rgba(7, 6, 4, 0.72)),
-    rgba(6, 5, 3, 0.72);
-  padding: 18px;
-}
-
-.credibility-chain {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-  margin: 18px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.credibility-chain li {
-  min-width: 0;
-  border: 1px solid rgba(214, 169, 88, 0.14);
-  background: rgba(6, 5, 3, 0.34);
-  padding: 13px;
-}
-
-.credibility-chain strong {
-  display: block;
-  color: var(--gold-soft);
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.credibility-chain span,
-.credibility-chain small {
-  display: block;
-  margin-top: 7px;
-  color: #b99a61;
-  font-family:
-    "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.credibility-chain small {
-  color: var(--quiet);
-}
-
-.interpretation-panel {
-  width: min(1220px, calc(100% - 76px));
-  margin: 18px auto 0;
-  border: 1px solid var(--line-soft);
-  background:
-    linear-gradient(180deg, rgba(30, 21, 9, 0.42), rgba(7, 6, 4, 0.72)),
-    rgba(6, 5, 3, 0.72);
-  padding: 18px;
-}
-
-.interpretation-layers {
-  display: grid;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.interpretation-layers strong {
-  color: var(--gold-pale);
-  font-size: 18px;
-  font-weight: 500;
-}
-
-.interpretation-layers p {
-  margin: 0;
-  color: #b99a61;
-  font-family:
-    "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  font-size: 13px;
-  line-height: 1.75;
-}
-
-.formula-strip {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: clamp(26px, 4.2vw, 58px);
-  margin: 48px auto 30px;
-  color: var(--gold-soft);
-  font-size: clamp(18px, 2vw, 24px);
-}
-
-.formula-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 18px;
-}
-
-.formula-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border: 1px solid rgba(214, 169, 88, 0.62);
-  border-radius: 50%;
-  color: var(--gold);
-  background: rgba(7, 6, 4, 0.78);
-  font-size: 17px;
-}
-
-.formula-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--gold);
-  opacity: 0.72;
-}
-
-.hot-reference {
-  display: grid;
-  justify-items: center;
-  gap: 12px;
-  margin: 0 auto;
-  color: var(--muted);
-  text-align: center;
-}
-
-.reference-rule {
-  position: relative;
-  width: min(1160px, 84vw);
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(214, 169, 88, 0.35), transparent);
-}
-
-.reference-rule::after {
-  position: absolute;
-  left: 50%;
-  top: -5px;
-  width: 56px;
-  height: 10px;
-  border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgba(255, 222, 122, 0.92), transparent 72%);
-  content: "";
-  transform: translateX(-50%);
-  filter: blur(2px);
-}
-
-.hot-reference p {
-  margin: 10px 0 0;
-  font-size: 15px;
-}
-
-.mini-number-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 16px;
-  max-width: 680px;
-}
-
-.mini-chip {
-  display: inline-grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid rgba(214, 169, 88, 0.58);
-  border-radius: 50%;
-  color: var(--gold-soft);
-  background: rgba(7, 6, 4, 0.82);
-  font-size: 14px;
-}
-
-.mini-chip.special {
-  border-color: rgba(57, 132, 238, 0.72);
-  color: #8cc3ff;
-}
-
-.basis-grid {
-  display: grid;
-  grid-template-columns: 1fr 1.15fr 1.2fr;
-  gap: 18px;
-  width: min(1220px, calc(100% - 76px));
-  margin: 38px auto 0;
-}
-
-.basis-card {
-  min-width: 0;
-  border: 1px solid var(--line-soft);
-  background:
-    linear-gradient(180deg, rgba(26, 19, 10, 0.56), rgba(7, 6, 4, 0.74)),
-    rgba(6, 5, 3, 0.74);
-  padding: 18px;
-}
-
 .basis-head {
   display: flex;
   align-items: center;
@@ -1856,12 +1479,6 @@ select {
   font-size: 15px;
 }
 
-.basis-list {
-  display: grid;
-  gap: 12px;
-  margin: 18px 0 0;
-}
-
 dt {
   color: var(--quiet);
   font-size: 12px;
@@ -1871,41 +1488,6 @@ dd {
   margin: 4px 0 0;
   color: var(--text);
   overflow-wrap: anywhere;
-}
-
-.basis-copy,
-.recent li {
-  color: #b99a61;
-  font-family:
-    "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  font-size: 13px;
-  line-height: 1.75;
-}
-
-.basis-copy {
-  margin: 18px 0 0;
-}
-
-.recent ol {
-  display: grid;
-  gap: 8px;
-  margin: 18px 0 0;
-  padding-left: 20px;
-}
-
-.recent li {
-  padding-left: 4px;
-  overflow-wrap: anywhere;
-}
-
-.reason-panel {
-  width: min(1220px, calc(100% - 76px));
-  margin: 18px auto 0;
-  border: 1px solid var(--line-soft);
-  background:
-    linear-gradient(180deg, rgba(26, 19, 10, 0.48), rgba(7, 6, 4, 0.72)),
-    rgba(6, 5, 3, 0.72);
-  padding: 18px;
 }
 
 .reason-list {
@@ -2138,23 +1720,6 @@ dd {
 .site-footer a {
   color: #b99a61;
   text-underline-offset: 3px;
-}
-
-.profile-calendar-panel {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 18px;
-  width: min(1220px, calc(100% - 76px));
-  margin: 18px auto 0;
-}
-
-.profile-calendar-panel article {
-  min-width: 0;
-  border: 1px solid var(--line-soft);
-  background:
-    linear-gradient(180deg, rgba(26, 19, 10, 0.42), rgba(7, 6, 4, 0.7)),
-    rgba(6, 5, 3, 0.7);
-  padding: 18px;
 }
 
 .profile-book {
@@ -3858,13 +3423,8 @@ h2 {
   }
 
   .control-panel,
-  .basis-grid,
-  .fortune-hook,
   .fortune-ritual-panel,
   .master-ritual-panel,
-  .credibility-panel,
-  .interpretation-panel,
-  .profile-calendar-panel,
   .result-detail-shell,
   .privacy-shell,
   .analysis-workbench {
@@ -3887,16 +3447,8 @@ h2 {
     grid-column: 1 / -1;
   }
 
-  .basis-grid {
-    grid-template-columns: 1fr;
-  }
-
   .privacy-grid {
     grid-template-columns: 1fr;
-  }
-
-  .credibility-chain {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .master-ritual-steps {
@@ -3908,20 +3460,8 @@ h2 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .fortune-hook {
-    grid-template-columns: 1fr;
-    gap: 18px;
-  }
-
   .fortune-ritual-panel {
     grid-template-columns: 1fr;
-  }
-
-  .fortune-profile,
-  .avoid-panel {
-    border-left: 0;
-    border-top: 1px solid rgba(214, 169, 88, 0.16);
-    padding: 18px 0 0;
   }
 
   .analysis-grid {
@@ -3950,10 +3490,6 @@ h2 {
 
   .admin-task-form button {
     grid-column: 1 / -1;
-  }
-
-  .profile-calendar-panel {
-    grid-template-columns: 1fr;
   }
 
   .result-grid {
@@ -4062,40 +3598,12 @@ h2 {
     display: none;
   }
 
-  .formula-strip {
-    flex-wrap: wrap;
-    gap: 18px;
-  }
-
-  .fortune-hook {
-    margin-top: 22px;
-    padding: 20px 0;
-  }
-
-  .daily-fortune-sign {
-    display: grid;
-    justify-content: stretch;
-  }
-
-  .fortune-sign-tags {
-    justify-content: flex-start;
-    min-width: 0;
-  }
-
   .ritual-steps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .fortune-hook h2 {
-    font-size: 25px;
-  }
-
   .fortune-history-list {
     grid-template-columns: 1fr;
-  }
-
-  .formula-dot {
-    display: none;
   }
 
   .analysis-head {
@@ -4233,7 +3741,6 @@ h2 {
   }
 
   .mode-options,
-  .credibility-chain,
   .master-ritual-steps,
   .ritual-steps,
   .profile-book,
@@ -4243,23 +3750,10 @@ h2 {
     grid-template-columns: 1fr;
   }
 
-  .fortune-tags span {
-    max-width: 100%;
-  }
-
-  .avoid-chip {
-    grid-template-columns: 32px minmax(0, 1fr);
-  }
-
   .primary-action {
     min-width: 0;
     min-height: 56px;
     font-size: 19px;
-  }
-
-  .formula-item {
-    width: 100%;
-    justify-content: center;
   }
 
   .analysis-rank-grid,
@@ -4291,10 +3785,6 @@ h2 {
   }
 
   .admin-workbench {
-    width: 100%;
-  }
-
-  .reason-panel {
     width: 100%;
   }
 
