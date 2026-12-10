@@ -251,7 +251,8 @@ def refresh_pending_order(
 ) -> tuple[dict[str, Any], str]:
     """查一笔订单。第二个值是 paid、used、unpaid、refunded 或 unknown。
 
-    只有支付宝明确说交易不存在或已关闭，才是 unpaid，这时才可以新建订单。
+    只有支付宝明确说交易已关闭，或过了支付有效期仍说交易不存在，才是 unpaid，
+    这时才可以新建订单。
     查单失败、还没到复查间隔、买家仍在付款，都是 unknown。
     """
     status = str(order.get("status") or "")
@@ -267,8 +268,9 @@ def refresh_pending_order(
     try:
         record = alipay.query_trade(settings.alipay, transport, order["order_no"], now=now)
     except alipay.AlipayTradeNotFound:
+        # 买家打开收银台但还没付款时也是交易不存在；有效期内可能还会付，只能算确认中。
         current = repo.get_payment_order(order["order_no"]) or dict(order)
-        return current, "unpaid"
+        return current, "unpaid" if _payment_window_over(order, now) else "unknown"
     except alipay.AlipayGatewayError as exc:
         LOGGER.warning(
             "alipay trade query failed order_no=%s sub_code=%s reason=%s",
@@ -287,6 +289,17 @@ def refresh_pending_order(
     if record.trade_status == "TRADE_CLOSED":
         return current, "unpaid"
     return current, "unknown"
+
+
+def _payment_window_over(order: Mapping[str, Any], now: datetime) -> bool:
+    """订单创建满支付有效期（ORDER_TTL）。创建时间读不出来时按未满处理，宁可多确认。"""
+    try:
+        created = datetime.fromisoformat(str(order.get("created_at") or ""))
+    except ValueError:
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return now - created >= ORDER_TTL
 
 
 def _trade_matches_order(order: Mapping[str, Any], record: TradeRecord) -> bool:

@@ -219,6 +219,7 @@ def test_unconfirmed_payment_offers_recheck_and_repay(live_server_url, browser_p
     assert browser_page.locator("#recheckPaymentButton").is_visible()
     assert browser_page.locator("#confirmPaymentButton").is_hidden()
     assert "无需再次付款" in browser_page.locator("#paymentDialogHint").inner_text()
+    assert "支付宝页面还开着" in browser_page.locator("#paymentDialogHint").inner_text()
     assert "重新支付" not in browser_page.locator("#paymentDialog").inner_text()
     assert api.predict_bodies == []
     assert api.created_orders == 1
@@ -287,6 +288,7 @@ def test_confirmed_unpaid_order_offers_a_new_payment(live_server_url, browser_pa
     assert api.created_orders == 0
     assert api.order_polls == 1
     assert "尚未支付" in browser_page.locator("#paymentDialogHint").inner_text()
+    assert "已超过支付时限" in browser_page.locator("#paymentDialogHint").inner_text()
     assert browser_page.locator("#confirmPaymentButton").inner_text() == "去支付"
     assert "重新支付" not in browser_page.locator("#paymentDialog").inner_text()
 

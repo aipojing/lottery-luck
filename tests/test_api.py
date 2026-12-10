@@ -612,7 +612,7 @@ def test_product_client_is_loaded_before_page_scripts():
 
 
 HOME_SCRIPT_VERSIONS = {
-    "./payment.js?v=": "20261210-recover",
+    "./payment.js?v=": "20261210-pending",
     "./app.js?v=": "20261210-recover",
 }
 

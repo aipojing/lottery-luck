@@ -232,8 +232,20 @@ def test_trade_not_exist_before_payment_does_not_settle(client, gateway, repo):
 
     assert response.status_code == 200
     assert response.json()["order"]["status"] == "pending"
-    assert response.json()["payment_confirmed"] == "unpaid"
+    # 买家可能还停在收银台上：支付有效期内不说“未支付可重新发起”。
+    assert response.json()["payment_confirmed"] == "unknown"
     assert response.json()["available_credits"] == 0
+    assert _status_of(repo, order_no) == ("pending", None)
+
+
+def test_trade_not_exist_after_the_payment_window_is_unpaid(client, gateway, repo):
+    order_no = _create(client)["order"]["order_no"]
+    _age_order(repo, order_no, "2020-01-01T00:00:00+00:00")
+    gateway.nodes["alipay.trade.query"] = trade_not_exist_node(order_no)
+
+    response = _get(client, order_no)
+
+    assert response.json()["payment_confirmed"] == "unpaid"
     assert _status_of(repo, order_no) == ("pending", None)
 
 
@@ -287,7 +299,7 @@ def test_query_is_throttled_between_polls(client, gateway):
     gateway.nodes["alipay.trade.query"] = trade_not_exist_node(order_no)
     first = _get(client, order_no)
     second = _get(client, order_no)
-    assert first.json()["payment_confirmed"] == "unpaid"
+    assert first.json()["payment_confirmed"] == "unknown"
     assert second.json()["payment_confirmed"] == "unknown"
     assert len([c for c in gateway.calls if c["method"] == "alipay.trade.query"]) == 1
 
