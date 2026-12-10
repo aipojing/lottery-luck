@@ -11,7 +11,7 @@ from lottery_luck.predictor import (
     _normalize,
 )
 from lottery_luck.repository import LotteryRepository
-from lottery_luck.rules import GAME_RULES, candidate_draw_dates, candidate_start
+from lottery_luck.rules import DRAW_DATE_WINDOW_DAYS, GAME_RULES, candidate_draw_dates, candidate_start
 
 
 def _personal(name: str = "张三") -> PersonalInput:
@@ -390,7 +390,7 @@ def test_best_draw_date_is_in_candidate_draw_dates():
         "ssq", _personal(), today=today
     )
 
-    candidates = {draw_date.isoformat() for draw_date in candidate_draw_dates("ssq", start, 30)}
+    candidates = {draw_date.isoformat() for draw_date in candidate_draw_dates("ssq", start, DRAW_DATE_WINDOW_DAYS)}
     assert payload["best_draw_date"] in candidates
     assert payload["best_draw_date"] >= start
 

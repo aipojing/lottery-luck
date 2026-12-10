@@ -36,6 +36,9 @@ GAME_RULES = {
 }
 
 
+# 推荐开奖日的候选范围：从可推荐的第一天起，往后 15 个自然日（含当天）。
+DRAW_DATE_WINDOW_DAYS = 15
+
 FRONTEND_GAME_KEYS = ("ssq", "dlt", "3d", "pl3", "kl8")
 RESERVED_GAME_RULES = {}
 

@@ -19,7 +19,7 @@ from .personal import (
 )
 from .repository import LotteryRepository
 from .clock import beijing_today
-from .rules import GAME_RULES, candidate_draw_dates, candidate_start
+from .rules import DRAW_DATE_WINDOW_DAYS, GAME_RULES, candidate_draw_dates, candidate_start
 from .settings import get_metaphysics_weights
 
 
@@ -311,7 +311,7 @@ class PredictionEngine:
     def _best_draw_date(
         self, game_key: str, personal: PersonalInput, today: str, fortune_mode: str = "steady"
     ) -> str:
-        candidates = candidate_draw_dates(game_key, today, 30)
+        candidates = candidate_draw_dates(game_key, today, DRAW_DATE_WINDOW_DAYS)
         if not candidates:
             return today
 
@@ -1280,7 +1280,7 @@ def _daily_calendar(
     profile: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
     start = date.fromisoformat(best_draw_date)
-    candidates = candidate_draw_dates(game_key, start.isoformat(), 30)
+    candidates = candidate_draw_dates(game_key, start.isoformat(), DRAW_DATE_WINDOW_DAYS)
     ordered = [start]
     for candidate in candidates:
         if candidate not in ordered:
