@@ -267,6 +267,7 @@ def _system_prompt() -> str:
         "element_bias 必须包含 wood/fire/earth/metal/water 且总和为 1。"
         "digit_bias 必须包含字符串键 0 到 9 且总和为 1。"
         "confidence 取 0 到 0.85，explanation 说明娱乐特征依据。"
+        "结果是为未来的推荐开奖日准备的，explanation 不要写「今日」「今天」，需要指那一天时写「开奖日」或「当天」。"
     )
 
 

@@ -471,7 +471,7 @@ def test_prediction_payload_includes_personalized_fortune_hook():
     assert hook["headline"]
     assert "本命财格" in hook["subline"]
     assert hook["tags"]
-    assert any("今日宜" in tag for tag in hook["tags"])
+    assert any("开奖日宜" in tag for tag in hook["tags"])
 
     profile = payload["metaphysics_profile"]
     assert profile["wealth_pattern"]
@@ -545,7 +545,7 @@ def test_prediction_payload_includes_master_ritual_closed_loop():
     assert [step["label"] for step in master_ritual["steps"]] == [
         "定命盘",
         "排本命财格",
-        "定今日财局",
+        "定开奖日财局",
         "取喜用尾数",
         "避冲煞号",
         "落财运号",

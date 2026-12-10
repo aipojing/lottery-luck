@@ -879,7 +879,7 @@ def _fortune_hook(profile: Mapping[str, Any], mode_profile: Mapping[str, Any] | 
         "tags": [
             f"本命财格 {pattern}",
             f"模式 {mode_label}",
-            f"今日宜 {day_mode}财",
+            f"开奖日宜 {day_mode}财",
             f"避开 {avoid}过旺",
         ],
     }
@@ -920,7 +920,7 @@ def _daily_fortune_sign(
     avoid_label = _tail_digit_label(avoid_tails)
     avoid_clause = f"，避 {avoid_label} 冲" if avoid_tails else ""
     return {
-        "headline": f"今日偏财气在{direction}，旺时{lucky_hour}，宜取 {lucky_label} 尾{avoid_clause}。",
+        "headline": f"开奖日偏财气在{direction}，旺时{lucky_hour}，宜取 {lucky_label} 尾{avoid_clause}。",
         "direction": direction,
         "lucky_hour": lucky_hour,
         "lucky_tails": lucky_tails,
@@ -989,8 +989,8 @@ def _ritual_steps(
         },
         {
             "key": "fortune_direction",
-            "label": "定今日财局",
-            "summary": f"今日偏财气落在{direction}。",
+            "label": "定开奖日财局",
+            "summary": f"开奖日偏财气落在{direction}。",
         },
         {
             "key": "fortune_eye",
@@ -1107,7 +1107,7 @@ def _master_ritual(
     return {
         "opening": f"先看命盘，再定财局；{pattern}的关键，是把{favorable}落成可见数字。",
         "verdict": (
-            f"此盘先定{pattern}，今日{day_mode}财，按{mode_label}起盘；"
+            f"此盘先定{pattern}，开奖日{day_mode}财，按{mode_label}起盘；"
             f"宜取{favorable}尾数，避{avoid}过旺。"
         ),
         "tail_map": {
@@ -1134,7 +1134,7 @@ def _master_ritual(
             },
             {
                 "key": "daily_luck",
-                "label": "定今日财局",
+                "label": "定开奖日财局",
                 "value": f"{best_draw_date} · {direction}财位 · {lucky_hour}",
                 "detail": f"{day_advice}{sign.get('headline') or ''}",
             },

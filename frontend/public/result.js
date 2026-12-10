@@ -337,10 +337,16 @@ function carryRequestId(record) {
   return requestId;
 }
 
+// 号码是为推荐开奖日挑的：旧记录或 AI 文字里的「今日」统一按首页结论卡的说法改成「当天」。
+// 与首页 result-copy.js 的 fixDayWording 同一规则；详情页不加载那份脚本，这里只做这一处替换。
+function dayWording(text) {
+  return String(text ?? "").split("今日").join("当天");
+}
+
 function appendText(parent, tag, text, className) {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  node.textContent = text;
+  node.textContent = dayWording(text);
   parent.append(node);
   return node;
 }
@@ -831,7 +837,7 @@ function dailyFortuneSignText(record) {
   if (luckyHour) parts.push(`旺时${luckyHour}`);
   if (luckyTails) parts.push(`宜取 ${luckyTails} 尾`);
   if (avoidTails) parts.push(`避 ${avoidTails} 冲`);
-  return parts.length ? `今日${parts.join("，")}。` : "";
+  return parts.length ? `开奖日${parts.join("，")}。` : "";
 }
 
 function renderDailyFortuneSign(record) {
@@ -840,9 +846,9 @@ function renderDailyFortuneSign(record) {
   const tags = safeArray(sign.tags).map(textValue).filter(Boolean).join(" · ");
   if (!summary && !tags) return false;
   appendLoopItem({
-    label: "今日财签",
-    value: summary || "今日财签已生成。",
-    detail: tags || "用于校准当日旺时、财位和尾数取避。",
+    label: "开奖日财签",
+    value: summary || "开奖日财签已生成。",
+    detail: tags || "用于校准开奖日当天的旺时、财位和尾数取避。",
   });
   return true;
 }
