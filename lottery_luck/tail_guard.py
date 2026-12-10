@@ -99,3 +99,25 @@ def ensure_lucky_position(per_position: Sequence[Ranked], lucky: Sequence[int]) 
         return picked
     _, index, option = min(swaps, key=lambda swap: (swap[0], swap[1]))
     return [option if position == index else item for position, item in enumerate(picked)]
+
+
+def avoid_all_same(per_position: Sequence[Ranked], picked: Sequence[tuple[int, float]]) -> list[tuple[int, float]]:
+    """逐位取号时若每一位都是同一个数字（如 000），把换掉代价最小的那一位换成该位次优的不同数字。
+
+    候选都来自已剔除宜避尾数的 per_position，替换后仍不含宜避数字；被换掉的数字还留在其他位，
+    宜选数字也不会因此消失。
+    """
+    current = list(picked)
+    if len(current) < 2 or len({number for number, _ in current}) > 1:
+        return current
+    repeated = current[0][0]
+    swaps = [
+        (current[index][1] - option[1], index, option)
+        for index, ranked in enumerate(per_position)
+        for option in [next((item for item in ranked if item[0] != repeated), None)]
+        if option is not None
+    ]
+    if not swaps:
+        return current
+    _, index, option = min(swaps, key=lambda swap: (swap[0], swap[1]))
+    return [option if position == index else item for position, item in enumerate(current)]

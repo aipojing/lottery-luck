@@ -162,7 +162,8 @@ def test_3d_prediction_uses_global_history_trend_with_position_frequency(monkeyp
         "3d", _personal(), today="2026-06-16"
     )
 
-    assert payload["numbers"]["main"][0] == 5
+    # 全局热号 5 压过位置频率；三位全同（豹子）会把代价最小的一位换成次优数字。
+    assert payload["numbers"]["main"].count(5) == 2
 
 
 def test_3d_missing_position_entry_uses_neutral_position_fallback(monkeypatch):
@@ -361,7 +362,10 @@ def test_sports_digit_games_use_position_selection_and_allow_repeats(
         game_key, _personal(), today="2026-06-16"
     )
 
-    assert payload["numbers"]["main"] == [expected_digit] * GAME_RULES[game_key].main_count
+    # 允许重复：走势数字占满除一位外的所有位置；每一位都相同时会换掉代价最小的一位。
+    main = payload["numbers"]["main"]
+    assert len(main) == GAME_RULES[game_key].main_count
+    assert main.count(expected_digit) == len(main) - 1
     assert payload["numbers"]["special"] == []
 
 

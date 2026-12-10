@@ -24,6 +24,7 @@ from .settings import get_metaphysics_weights
 from .tail_guard import (
     TailPlan,
     allowed_candidates,
+    avoid_all_same,
     build_tail_plan,
     ensure_lucky_position,
     pick_with_lucky,
@@ -485,7 +486,7 @@ class PredictionEngine:
             )
             for position in range(rule.main_count)
         ]
-        picked = ensure_lucky_position(per_position, lucky)
+        picked = avoid_all_same(per_position, ensure_lucky_position(per_position, lucky))
         return [number for number, _ in picked], [score for _, score in picked]
 
     def _rank_position(

@@ -12,6 +12,7 @@ from lottery_luck.tail_guard import (
     TailPlan,
     allowed_candidates,
     build_tail_plan,
+    avoid_all_same,
     ensure_lucky_position,
     pick_with_lucky,
 )
@@ -198,3 +199,26 @@ def test_tail_plan_is_immutable():
     plan = TailPlan(lucky=(1,), avoid=(2,))
     with pytest.raises(AttributeError):
         plan.lucky = (3,)  # type: ignore[misc]
+
+
+def test_avoid_all_same_breaks_a_triple_at_the_cheapest_position():
+    per_position = [
+        [(0, 90.0), (5, 80.0)],
+        [(0, 85.0), (6, 84.0)],
+        [(0, 70.0), (9, 50.0)],
+    ]
+    picked = [ranked[0] for ranked in per_position]
+
+    assert avoid_all_same(per_position, picked) == [(0, 90.0), (6, 84.0), (0, 70.0)]
+    assert avoid_all_same(per_position, [(0, 90.0), (6, 84.0), (0, 70.0)]) == [
+        (0, 90.0), (6, 84.0), (0, 70.0)
+    ]
+
+
+@pytest.mark.parametrize("game_key", ["3d", "pl3", "pl5"])
+def test_digit_games_never_return_every_position_as_the_same_digit(game_key):
+    # 只遵守宜避尾数时，可选数字少了 4 个，逐位取最高分很容易三位全同（如 000），观感像出错。
+    engine = PredictionEngine(SyntheticHistoryRepo(), None)
+    for name, birth, hour, today, mode in GRID:
+        payload = engine.predict(game_key, _personal(name, birth, hour), today=today, fortune_mode=mode)
+        assert len(set(payload["numbers"]["main"])) > 1, payload["numbers"]["main"]
