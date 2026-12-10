@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import sqlite3
 import threading
 from datetime import datetime, timezone
 from typing import Any, Callable, TypeVar
@@ -401,28 +400,31 @@ def save_prediction_result(
     payload: dict[str, Any],
     now: datetime | None = None,
 ) -> bool:
-    """把一次成功起盘的结果按订单号记下。同一订单重复写入且归属一致时视为已保存。"""
+    """把一次成功起盘的结果按订单号记下。同一订单再次写入时以最新结果为准；
+    已归属他人的结果不覆盖，返回 False。冲突用 upsert 处理，不依赖驱动的异常类型。"""
     encoded = _prediction_payload_json(payload)
     if encoded is None:
         return False
     stamp = _iso(now)
 
     def operation() -> bool:
-        try:
-            connection.execute(
-                """
-                INSERT INTO prediction_results (order_no, client_id, payload_json, created_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (order_no, client_id, encoded, stamp),
-            )
-            connection.commit()
+        cursor = connection.execute(
+            """
+            INSERT INTO prediction_results (order_no, client_id, payload_json, created_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(order_no) DO UPDATE SET
+              payload_json = excluded.payload_json,
+              created_at = excluded.created_at
+            WHERE prediction_results.client_id = excluded.client_id
+            """,
+            (order_no, client_id, encoded, stamp),
+        )
+        connection.commit()
+        if int(cursor.rowcount) == 1:
             return True
-        except sqlite3.IntegrityError:
-            if getattr(connection, "in_transaction", False):
-                connection.rollback()
+        # rowcount 不可靠时（个别驱动返回 -1/0）按实际落库内容判断。
         existing = find_prediction_result(connection, order_no)
-        return existing is not None and existing["client_id"] == client_id
+        return bool(existing and existing["client_id"] == client_id and existing["payload"] == json.loads(encoded))
 
     return _with_table(connection, operation)
 
