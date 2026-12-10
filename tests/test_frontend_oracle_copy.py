@@ -20,7 +20,7 @@ from test_frontend_behavior import (  # noqa: F401  复用同一个 live server 
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-ORACLE_COPY_URL = "./oracle-copy.js?v=20261210-oracle"
+ORACLE_COPY_URL = "./oracle-copy.js?v=20261210-tiers"
 FORBIDDEN_HINTS = ("中奖概率", "更容易中", "必中", "命中率")
 
 
@@ -64,7 +64,7 @@ def test_score_tiers_follow_the_real_score_distribution(live_server_url, browser
     browser_page.goto(live_server_url)
     tiers = _oracle(
         browser_page,
-        "[0, 43.4, 51.4, 51.5, 57, 63.4, 63.5, 80, 100].map((s) => C.scoreTier(s))",
+        "[0, 43.4, 48.4, 48.5, 55, 60.4, 60.5, 80, 100].map((s) => C.scoreTier(s))",
     )
     assert tiers == ["平", "平", "平", "较旺", "较旺", "较旺", "旺", "旺", "旺"]
     assert _oracle(browser_page, "[undefined, null, '', 'abc', -1, 101, NaN].map((s) => C.scoreTier(s))") == [

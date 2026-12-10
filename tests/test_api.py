@@ -617,7 +617,7 @@ def test_product_client_is_loaded_before_page_scripts():
 
 HOME_SCRIPT_VERSIONS = {
     "./payment.js?v=": "20261210-pending",
-    "./oracle-copy.js?v=": "20261210-oracle",
+    "./oracle-copy.js?v=": "20261210-tiers",
     "./result-copy.js?v=": "20261210-layers",
     "./result-explain.js?v=": "20261210-layers",
     "./result-sections.js?v=": "20261210-layers",

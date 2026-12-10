@@ -21,6 +21,13 @@ from .repository import LotteryRepository
 from .clock import beijing_today
 from .rules import DRAW_DATE_WINDOW_DAYS, GAME_RULES, candidate_draw_dates, candidate_start
 from .settings import get_metaphysics_weights
+from .tail_guard import (
+    TailPlan,
+    allowed_candidates,
+    build_tail_plan,
+    ensure_lucky_position,
+    pick_with_lucky,
+)
 
 
 RECOMMENDATION_WEIGHTS = {
@@ -184,31 +191,25 @@ class PredictionEngine:
         best_draw_date = self._best_draw_date(game, personal, window_start, mode_key)
         ai_feature = self._extract_ai_feature(game, personal, best_draw_date, mode_key)
         metaphysics_profile = self._metaphysics_profile(personal, ai_feature, best_draw_date)
-
-        main_scores = self._main_scores(game, personal, best_draw_date, profile, ai_feature, mode_key)
-        if rule.allow_repeat:
-            main_numbers, selected_scores = self._select_position_numbers(
-                game, personal, best_draw_date, profile, ai_feature, mode_key
-            )
-        else:
-            ranked = sorted(
-                main_scores.items(),
-                key=lambda item: (
-                    -item[1],
-                    self._tie_breaker(game, personal, f"{best_draw_date}|{mode_key}", item[0]),
-                ),
-            )
-            main_numbers = sorted(number for number, _ in ranked[: rule.main_count])
-            selected_scores = [main_scores[number] for number in main_numbers]
-
-        special_numbers = self._select_special_numbers(
-            game, personal, best_draw_date, profile, ai_feature, mode_key, main_numbers
+        # 选号必须遵守对外展示的宜避尾数；兜底放开的尾数会从 tail_plan 里去掉，展示同步收窄。
+        tail_plan = build_tail_plan(
+            metaphysics_profile["favorable_elements"],
+            metaphysics_profile["avoid_elements"],
+            _ai_lucky_tail_digits(ai_feature),
         )
-        if special_numbers:
-            selected_scores.extend(
+        main_numbers, main_scores, tail_plan = self._select_main_numbers(
+            game, personal, best_draw_date, profile, ai_feature, mode_key, tail_plan
+        )
+        special_numbers, tail_plan = self._select_special_numbers(
+            game, personal, best_draw_date, profile, ai_feature, mode_key, main_numbers, tail_plan
+        )
+        selected_scores = [
+            *main_scores,
+            *(
                 self._special_score(game, personal, best_draw_date, profile, ai_feature, number, mode_key)
                 for number in special_numbers
-            )
+            ),
+        ]
         number_reasons = self._number_reasons(
             game,
             personal,
@@ -239,12 +240,14 @@ class PredictionEngine:
             main_numbers,
             special_numbers,
             mode_key,
+            tail_plan.avoid,
         )
         daily_fortune_sign = _daily_fortune_sign(
             personal,
             best_draw_date,
             metaphysics_profile,
             ai_feature,
+            tail_plan,
         )
         ritual_steps = _ritual_steps(
             metaphysics_profile,
@@ -421,6 +424,37 @@ class PredictionEngine:
             4,
         )
 
+    def _select_main_numbers(
+        self,
+        game_key: str,
+        personal: PersonalInput,
+        draw_date: str,
+        profile: Mapping[str, Any],
+        ai_feature: AiFeature,
+        fortune_mode: str,
+        tails: TailPlan,
+    ) -> tuple[list[int], list[float], TailPlan]:
+        rule = GAME_RULES[game_key]
+        needed = 1 if rule.allow_repeat else rule.main_count
+        allowed, avoid = allowed_candidates(rule.main_range, tails.avoid, needed)
+        plan = tails.with_avoid(avoid)
+        if rule.allow_repeat:
+            numbers, scores = self._select_position_numbers(
+                game_key, personal, draw_date, profile, ai_feature, fortune_mode, allowed, plan.lucky
+            )
+            return numbers, scores, plan
+
+        scores = self._main_scores(game_key, personal, draw_date, profile, ai_feature, fortune_mode)
+        ranked = sorted(
+            ((number, scores[number]) for number in allowed),
+            key=lambda item: (
+                -item[1],
+                self._tie_breaker(game_key, personal, f"{draw_date}|{fortune_mode}", item[0]),
+            ),
+        )
+        picked = sorted(pick_with_lucky(ranked, rule.main_count, plan.lucky))
+        return [number for number, _ in picked], [score for _, score in picked], plan
+
     def _select_3d_numbers(
         self,
         game_key: str,
@@ -440,34 +474,53 @@ class PredictionEngine:
         profile: Mapping[str, Any],
         ai_feature: AiFeature,
         fortune_mode: str = "steady",
+        allowed: tuple[int, ...] | None = None,
+        lucky: tuple[int, ...] = (),
     ) -> tuple[list[int], list[float]]:
-        selected: list[int] = []
-        selected_scores: list[float] = []
+        rule = GAME_RULES[game_key]
+        pool = tuple(rule.main_range) if allowed is None else allowed
         position_frequency = profile.get("position_frequency", {})
         global_history_scores = _history_scores(game_key, profile)
+        per_position = [
+            self._rank_position(
+                game_key, personal, draw_date, ai_feature, fortune_mode, position, pool,
+                global_history_scores, _normalize(position_frequency.get(position, {})),
+            )
+            for position in range(rule.main_count)
+        ]
+        picked = ensure_lucky_position(per_position, lucky)
+        return [number for number, _ in picked], [score for _, score in picked]
 
-        for position in range(GAME_RULES[game_key].main_count):
-            position_scores = _normalize(position_frequency.get(position, {}))
-            ranked = []
-            for number in GAME_RULES[game_key].main_range:
-                history_score = (
-                    global_history_scores[number] * 0.70
-                    + position_scores.get(number, 50.0) * 0.30
-                )
-                score = self._combined_score(
-                    game_key, personal, draw_date, ai_feature, number, history_score, fortune_mode
-                )
-                ranked.append((number, score))
-            number, score = max(
-                ranked,
-                key=lambda item: (
-                    item[1],
-                    -self._tie_breaker(game_key, personal, f"{draw_date}|{fortune_mode}|{position}", item[0]),
+    def _rank_position(
+        self,
+        game_key: str,
+        personal: PersonalInput,
+        draw_date: str,
+        ai_feature: AiFeature,
+        fortune_mode: str,
+        position: int,
+        pool: tuple[int, ...],
+        global_history_scores: Mapping[int, float],
+        position_scores: Mapping[int, float],
+    ) -> list[tuple[int, float]]:
+        scored = [
+            (
+                number,
+                self._combined_score(
+                    game_key, personal, draw_date, ai_feature, number,
+                    global_history_scores[number] * 0.70 + position_scores.get(number, 50.0) * 0.30,
+                    fortune_mode,
                 ),
             )
-            selected.append(number)
-            selected_scores.append(score)
-        return selected, selected_scores
+            for number in pool
+        ]
+        return sorted(
+            scored,
+            key=lambda item: (
+                -item[1],
+                self._tie_breaker(game_key, personal, f"{draw_date}|{fortune_mode}|{position}", item[0]),
+            ),
+        )
 
     def _select_special_numbers(
         self,
@@ -478,21 +531,23 @@ class PredictionEngine:
         ai_feature: AiFeature,
         fortune_mode: str,
         main_numbers: list[int],
-    ) -> list[int]:
+        tails: TailPlan,
+    ) -> tuple[list[int], TailPlan]:
         rule = GAME_RULES[game_key]
         if not rule.special_range or rule.special_count <= 0:
-            return []
+            return [], tails
 
         excluded = set(main_numbers) if game_key == "qlc" else set()
         candidates = [number for number in rule.special_range if number not in excluded]
+        allowed, avoid = allowed_candidates(candidates, tails.avoid, rule.special_count)
         ranked = sorted(
-            candidates,
+            allowed,
             key=lambda number: (
                 -self._special_score(game_key, personal, draw_date, profile, ai_feature, number),
                 self._tie_breaker(game_key, personal, f"{draw_date}|{fortune_mode}|special", number),
             ),
         )
-        return ranked[: rule.special_count]
+        return ranked[: rule.special_count], tails.with_avoid(avoid)
 
     def _special_score(
         self,
@@ -684,35 +739,20 @@ class PredictionEngine:
         main_numbers: list[int],
         special_numbers: list[int],
         fortune_mode: str = "steady",
+        avoid_tails: tuple[int, ...] = (),
     ) -> list[dict[str, Any]]:
+        # 宜避号码只从仍在避开的尾数里取；尾数全被兜底放开时宁可不给，也不拿别的号凑数。
         selected = set(main_numbers + special_numbers)
-        avoid_elements = set(metaphysics_profile.get("avoid_elements") or [])
         avoid_labels = str(metaphysics_profile.get("avoid_element_labels") or "冲气")
-        candidates = []
-        for number in GAME_RULES[game_key].main_range:
-            if number in selected:
-                continue
-            element = DIGIT_ELEMENT[number % 10]
-            if element not in avoid_elements:
-                continue
-            candidates.append(
-                (
-                    number,
-                    self._draw_day_score(game_key, personal, draw_date, number),
-                    self._tie_breaker(game_key, personal, f"{draw_date}|{fortune_mode}|avoid", number),
-                )
+        candidates = [
+            (
+                number,
+                self._draw_day_score(game_key, personal, draw_date, number),
+                self._tie_breaker(game_key, personal, f"{draw_date}|{fortune_mode}|avoid", number),
             )
-
-        if not candidates:
-            candidates = [
-                (
-                    number,
-                    self._draw_day_score(game_key, personal, draw_date, number),
-                    self._tie_breaker(game_key, personal, f"{draw_date}|{fortune_mode}|avoid", number),
-                )
-                for number in GAME_RULES[game_key].main_range
-                if number not in selected
-            ]
+            for number in GAME_RULES[game_key].main_range
+            if number not in selected and number % 10 in avoid_tails
+        ]
 
         ranked = sorted(candidates, key=lambda item: (item[1], item[2]))
         limit = 6 if game_key == "kl8" else 4
@@ -848,21 +888,18 @@ def _fortune_hook(profile: Mapping[str, Any], mode_profile: Mapping[str, Any] | 
     }
 
 
-def _element_tail_digits(elements: list[str]) -> list[int]:
-    tails: list[int] = []
-    wanted = set(elements)
-    for digit, element in DIGIT_ELEMENT.items():
-        if element in wanted and digit not in tails:
-            tails.append(digit)
-    return tails
-
-
 def _daily_fortune_sign(
     personal: PersonalInput,
     draw_date: str,
     profile: Mapping[str, Any],
     ai_feature: AiFeature,
+    tails: TailPlan | None = None,
 ) -> dict[str, Any]:
+    plan = tails or build_tail_plan(
+        profile.get("favorable_elements") or [],
+        profile.get("avoid_elements") or [],
+        _ai_lucky_tail_digits(ai_feature),
+    )
     seed = stable_int(
         "|".join(
             (
@@ -878,22 +915,15 @@ def _daily_fortune_sign(
     )
     direction = FORTUNE_DIRECTIONS[seed % len(FORTUNE_DIRECTIONS)]
     lucky_hour = FORTUNE_HOURS[(seed // len(FORTUNE_DIRECTIONS)) % len(FORTUNE_HOURS)]
-    lucky_tails = _element_tail_digits(list(profile.get("favorable_elements") or []))
-    avoid_tails = _element_tail_digits(list(profile.get("avoid_elements") or []))
-
-    for tail in _ai_lucky_tail_digits(ai_feature):
-        if tail not in lucky_tails:
-            lucky_tails.append(tail)
-
-    if not lucky_tails:
-        lucky_tails.append(seed % 10)
-    if not avoid_tails:
-        avoid_tails.append((seed // 10) % 10)
-
+    avoid_tails = list(plan.avoid)
+    lucky_tails = list(plan.lucky) or [
+        next(tail for tail in _seeded_digits(seed) if tail not in avoid_tails)
+    ]
     lucky_label = _tail_digit_label(lucky_tails)
     avoid_label = _tail_digit_label(avoid_tails)
+    avoid_clause = f"，避 {avoid_label} 冲" if avoid_tails else ""
     return {
-        "headline": f"今日偏财气在{direction}，旺时{lucky_hour}，宜取 {lucky_label} 尾，避 {avoid_label} 冲。",
+        "headline": f"今日偏财气在{direction}，旺时{lucky_hour}，宜取 {lucky_label} 尾{avoid_clause}。",
         "direction": direction,
         "lucky_hour": lucky_hour,
         "lucky_tails": lucky_tails,
@@ -904,6 +934,11 @@ def _daily_fortune_sign(
             f"尾 {lucky_label} · 避 {avoid_label}",
         ],
     }
+
+
+def _seeded_digits(seed: int) -> list[int]:
+    start = seed % 10
+    return [(start + offset) % 10 for offset in range(10)]
 
 
 def _ai_lucky_tail_digits(ai_feature: AiFeature) -> list[int]:
@@ -1062,12 +1097,9 @@ def _master_ritual(
     number_path = _format_number_path(main_numbers, special_numbers)
     calendar = "阴历" if personal.calendar_type == "lunar" else "阳历"
     hour = f"{personal.birth_hour}时" if personal.birth_hour != "unknown" else "时辰未知"
-    favorable_tails = _element_tail_digits(list(profile.get("favorable_elements") or []))
-    avoid_tails = _element_tail_digits(list(profile.get("avoid_elements") or []))
-    if not favorable_tails:
-        favorable_tails = [int(tail) % 10 for tail in sign.get("lucky_tails") or []]
-    if not avoid_tails:
-        avoid_tails = [int(tail) % 10 for tail in sign.get("avoid_tails") or []]
+    # 与财签同一份宜选/宜避尾数，选号已遵守它，避免两处说法不一致。
+    favorable_tails = [int(tail) % 10 for tail in sign.get("lucky_tails") or []]
+    avoid_tails = [int(tail) % 10 for tail in sign.get("avoid_tails") or []]
 
     avoid_preview = "、".join(f"{item['number']:02d}" for item in avoid_numbers[:4]) or "--"
     avoid_detail = (

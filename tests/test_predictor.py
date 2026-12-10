@@ -82,11 +82,13 @@ class EmptyRepo:
         return []
 
 
+# 下面两个走势仓库只用 _personal() 不避开的数字（它的宜避尾数是 1、2、7、8），
+# 这样测到的是「历史走势决定取哪个数字」，不会被宜避尾数的过滤干扰。
 class ThreeDGlobalTrendRepo:
     def all_draws(self, game_key):
         return (
-            [{"red_numbers": "8,1,1", "blue_number": ""} for _ in range(20)]
-            + [{"red_numbers": "2,1,1", "blue_number": ""} for _ in range(30)]
+            [{"red_numbers": "9,5,5", "blue_number": ""} for _ in range(20)]
+            + [{"red_numbers": "6,5,5", "blue_number": ""} for _ in range(30)]
         )
 
     def recent_draws(self, game_key, limit=100):
@@ -99,9 +101,9 @@ class ThreeDGlobalTrendRepo:
 class DigitRepeatTrendRepo:
     def all_draws(self, game_key):
         if game_key == "pl3":
-            return [{"red_numbers": "7,7,7", "blue_number": ""} for _ in range(30)]
+            return [{"red_numbers": "6,6,6", "blue_number": ""} for _ in range(30)]
         if game_key == "pl5":
-            return [{"red_numbers": "8,8,8,8,8", "blue_number": ""} for _ in range(30)]
+            return [{"red_numbers": "9,9,9,9,9", "blue_number": ""} for _ in range(30)]
         return []
 
     def recent_draws(self, game_key, limit=100):
@@ -159,7 +161,7 @@ def test_3d_prediction_uses_global_history_trend_with_position_frequency(monkeyp
         "3d", _personal(), today="2026-06-16"
     )
 
-    assert payload["numbers"]["main"][0] == 1
+    assert payload["numbers"]["main"][0] == 5
 
 
 def test_3d_missing_position_entry_uses_neutral_position_fallback(monkeypatch):
@@ -342,7 +344,7 @@ def test_ai_provider_exception_fallback_does_not_log_or_return_raw_request_data(
     assert provider.contexts
 
 
-@pytest.mark.parametrize(("game_key", "expected_digit"), [("pl3", 7), ("pl5", 8)])
+@pytest.mark.parametrize(("game_key", "expected_digit"), [("pl3", 6), ("pl5", 9)])
 def test_sports_digit_games_use_position_selection_and_allow_repeats(
     monkeypatch, game_key, expected_digit
 ):
@@ -607,15 +609,23 @@ def test_daily_fortune_sign_seed_uses_time_place_city_and_draw_date():
 
 
 def test_daily_fortune_sign_uses_ai_digit_bias_as_lucky_tails():
-    payload = PredictionEngine(EmptyRepo(), FakeAiProvider()).predict(
-        "ssq",
-        _personal(),
-        today="2026-06-18",
-    )
+    ai_feature = FakeAiProvider().extract({})
+    profile = {"favorable_elements": ["earth"], "avoid_elements": ["wood"]}
 
-    sign = payload["daily_fortune_sign"]
+    sign = _daily_fortune_sign(_personal(), "2026-06-18", profile, ai_feature)
+
     assert 7 in sign["lucky_tails"]
     assert 8 in sign["lucky_tails"]
+
+
+def test_daily_fortune_sign_drops_ai_lucky_tails_that_must_be_avoided():
+    ai_feature = FakeAiProvider().extract({})
+    profile = {"favorable_elements": ["earth"], "avoid_elements": ["metal"]}
+
+    sign = _daily_fortune_sign(_personal(), "2026-06-18", profile, ai_feature)
+
+    assert sign["avoid_tails"] == [7, 8]
+    assert not set(sign["lucky_tails"]) & {7, 8}
 
 
 @pytest.mark.parametrize(

@@ -8,11 +8,12 @@
   const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
   // luck_score 是所选号码综合分的平均值，理论 0–100。
-  // 按真实起盘抽样（各彩种、三种模式、开/关 AI 合计约 3000 盘），约 10%–25% 低于 52，
-  // 中位数 55–61，约 10%–30% 不低于 64；分档按这个分布切，让多数人落在中间档。
+  // 选号改为遵守「宜避尾数」后（剔除了生辰主气那几个尾数），分数整体下移约 3–4 分。
+  // 重新抽样（双色球/福彩3D × 三种模式 × 开/关 AI，13440 盘）：中位数约 52，
+  // 按改动前的档位占比（平约 30%、较旺约 60%、旺约 5%–10%）重新切档。
   const SCORE_TIERS = Object.freeze([
-    Object.freeze({ min: 64, label: "旺" }),
-    Object.freeze({ min: 52, label: "较旺" }),
+    Object.freeze({ min: 61, label: "旺" }),
+    Object.freeze({ min: 49, label: "较旺" }),
     Object.freeze({ min: SCORE_MIN, label: "平" }),
   ]);
 
