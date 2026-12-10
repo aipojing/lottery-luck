@@ -757,6 +757,15 @@ def cron_crawl(
     return {"ok": True, "results": [cwl_result["task"], sports_result["task"]]}
 
 
+def _refund_counted(repo: LotteryRepository, order_no: str) -> bool:
+    """占用一次退回名额。计数本身失败时照样退回次数，只记日志，不让订单停在已用。"""
+    try:
+        return take_predict_refund(repo, order_no)
+    except Exception:
+        LOGGER.exception("predict refund counter failed order_no=%s; refunding anyway", order_no)
+        return True
+
+
 @app.post("/api/predict")
 def predict(
     request: PredictRequest,
@@ -785,7 +794,7 @@ def predict(
         if quota_refunded or skip_refund:
             return
         quota_refunded = True
-        if not paid_order_no or take_predict_refund(repo, paid_order_no):
+        if not paid_order_no or _refund_counted(repo, paid_order_no):
             payments.release_predict_credit(repo, paid_order_no)
         if not quota_result or not quota_result.get("allowed"):
             return

@@ -204,6 +204,37 @@ def test_ai_failure_returns_the_credit(paying, repo, monkeypatch, error, status_
     assert _status(repo, "LLaifail00000000000000001") == "paid"
 
 
+class _FailingProvider:
+    calls: list = []
+
+    def __init__(self, *, api_key, strict_errors):
+        pass
+
+    def extract(self, context):
+        _FailingProvider.calls.append(context)
+        raise AiServiceUnavailableError("upstream unavailable")
+
+    def close(self):
+        pass
+
+
+def test_credit_is_returned_even_when_the_retry_counter_fails(paying, repo, monkeypatch, caplog):
+    def broken_counter(*args, **kwargs):
+        raise RuntimeError("limits table unavailable")
+
+    monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", _FailingProvider)
+    monkeypatch.setattr("lottery_luck.api.take_predict_refund", broken_counter)
+    order_no = "LLcounter0000000000000001"
+    _paid_order(repo, order_no)
+
+    with caplog.at_level("ERROR"):
+        response = _predict(paying)
+
+    assert response.status_code == 502
+    assert _status(repo, order_no) == "paid"
+    assert any("refund" in record.getMessage() for record in caplog.records)
+
+
 def test_value_error_returns_the_credit(paying, repo, monkeypatch):
     def broken(*args, **kwargs):
         raise ValueError("bad input")
