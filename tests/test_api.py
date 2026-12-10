@@ -621,6 +621,8 @@ HOME_SCRIPT_VERSIONS = {
     "./result-copy.js?v=": "20261210-layers",
     "./result-explain.js?v=": "20261210-layers",
     "./result-sections.js?v=": "20261210-layers",
+    "./result-lead.js?v=": "20261210-lead",
+    "./result-sections.css?v=": "20261210-lead",
     "./app.js?v=": "20261210-layers",
 }
 

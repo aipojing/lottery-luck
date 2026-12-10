@@ -7,7 +7,7 @@
     <link rel="icon" href="./favicon.ico" sizes="32x32" />
     <link rel="stylesheet" href="./styles.css?v=20261210-layers" />
     <link rel="stylesheet" href="./motion.css?v=20260712-cinematic-v1" />
-    <link rel="stylesheet" href="./result-sections.css?v=20261210-layers" />
+    <link rel="stylesheet" href="./result-sections.css?v=20261210-lead" />
   </head>
   <body class="home-page">
     <noscript>
@@ -164,6 +164,40 @@
         <p class="board-disclaimer" id="disclaimer">仅供娱乐参考，请理性看待结果。</p>
       </section>
 
+      <!-- 起盘出结果后结论卡紧跟号码区，手机上不用先滑过整张表单；显隐由 result-lead.js 跟随 #predictionResults。 -->
+      <div class="result-lead" id="resultLead" hidden>
+        <section class="result-verdict" id="resultVerdict" data-motion-reveal aria-labelledby="resultVerdictTitle">
+          <header class="verdict-head">
+            <p class="section-kicker">起盘结论</p>
+            <h2 id="resultVerdictTitle">这组号码怎么看</h2>
+          </header>
+          <div class="verdict-grid">
+            <article class="verdict-block verdict-what">
+              <h3>这组号码是什么</h3>
+              <p id="verdictWhat"></p>
+            </article>
+            <article class="verdict-block verdict-day" id="verdictDayBlock">
+              <h3>那天运势怎么样</h3>
+              <p class="verdict-headline" id="verdictDayHeadline"></p>
+              <p class="verdict-pattern" id="verdictDayPattern"></p>
+            </article>
+            <article class="verdict-block verdict-use" id="verdictUseBlock">
+              <h3>这组号码怎么用</h3>
+              <ul class="verdict-tips" id="verdictUse"></ul>
+            </article>
+          </div>
+        </section>
+
+        <section class="prediction-actions" id="predictionActions" aria-label="福彩3D方案动作" hidden>
+          <div class="prediction-actions-row">
+            <button class="primary-action small" id="savePlanButton" type="button">保存为本期方案</button>
+            <a class="text-action prediction-link" id="openWorkbenchLink" href="./analysis.html?game=3d">去3D工作台继续筛选</a>
+            <a class="text-action prediction-link" id="savedPlanLink" href="#" hidden>查看已保存方案</a>
+          </div>
+          <p class="plan-save-status" id="planSaveStatus" role="status">尚未保存</p>
+        </section>
+      </div>
+
       <form class="control-panel" id="predictForm">
         <section class="recent-profiles" id="recentProfiles" aria-labelledby="recentProfilesTitle" hidden>
           <div class="recent-profiles-head">
@@ -290,37 +324,6 @@
         </article>
       </section>
 
-      <section class="result-verdict" id="resultVerdict" data-motion-reveal aria-labelledby="resultVerdictTitle">
-        <header class="verdict-head">
-          <p class="section-kicker">起盘结论</p>
-          <h2 id="resultVerdictTitle">这组号码怎么看</h2>
-        </header>
-        <div class="verdict-grid">
-          <article class="verdict-block verdict-what">
-            <h3>这组号码是什么</h3>
-            <p id="verdictWhat"></p>
-          </article>
-          <article class="verdict-block verdict-day" id="verdictDayBlock">
-            <h3>那天运势怎么样</h3>
-            <p class="verdict-headline" id="verdictDayHeadline"></p>
-            <p class="verdict-pattern" id="verdictDayPattern"></p>
-          </article>
-          <article class="verdict-block verdict-use" id="verdictUseBlock">
-            <h3>这组号码怎么用</h3>
-            <ul class="verdict-tips" id="verdictUse"></ul>
-          </article>
-        </div>
-      </section>
-
-      <section class="prediction-actions" id="predictionActions" aria-label="福彩3D方案动作" hidden>
-        <div class="prediction-actions-row">
-          <button class="primary-action small" id="savePlanButton" type="button">保存为本期方案</button>
-          <a class="text-action prediction-link" id="openWorkbenchLink" href="./analysis.html?game=3d">去3D工作台继续筛选</a>
-          <a class="text-action prediction-link" id="savedPlanLink" href="#" hidden>查看已保存方案</a>
-        </div>
-        <p class="plan-save-status" id="planSaveStatus" role="status">尚未保存</p>
-      </section>
-
       <details class="result-layer" id="howDetails" data-motion-reveal>
         <summary>
           <span class="layer-title">这组号码是怎么来的？</span>
@@ -425,6 +428,7 @@
     <script src="./result-copy.js?v=20261210-layers" defer></script>
     <script src="./result-explain.js?v=20261210-layers" defer></script>
     <script src="./result-sections.js?v=20261210-layers" defer></script>
+    <script src="./result-lead.js?v=20261210-lead" defer></script>
     <script src="./app.js?v=20261210-layers" defer></script>
   </body>
 </html>

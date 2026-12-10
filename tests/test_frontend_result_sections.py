@@ -428,7 +428,9 @@ def test_result_shows_verdict_first_and_folds_the_rest(live_server_url, browser_
         """() => Array.from(document.querySelectorAll('#predictionResults > *'))
             .filter((n) => n.checkVisibility()).map((n) => n.id || n.className)"""
     )
-    assert order == ["resultVerdict", "howDetails", "referenceDetails"]
+    # 结论卡移到了号码区与表单之间（#resultLead），结果区本身只剩两个折叠层。
+    assert order == ["howDetails", "referenceDetails"]
+    assert page.locator("#resultLead > #resultVerdict").is_visible()
     assert page.locator("#howDetails").evaluate("d => d.tagName === 'DETAILS' && !d.open")
     assert page.locator("#referenceDetails").evaluate("d => d.tagName === 'DETAILS' && !d.open")
     assert page.locator("#howDetails > summary").inner_text().endswith("4 个来源 · 5 步 · 7 个号码的理由")
@@ -438,7 +440,7 @@ def test_result_shows_verdict_first_and_folds_the_rest(live_server_url, browser_
     assert "按你的生辰，为 12 月 22 日这期双色球挑的一组号码（稳财号" in verdict
     assert "你这盘不是缺财气" in verdict
     assert "当天下午 3–5 点（申时）更合" in verdict
-    results_text = page.locator("#predictionResults").text_content()
+    results_text = page.locator("#resultLead").text_content() + page.locator("#predictionResults").text_content()
     _assert_clean_copy([results_text])
     assert not re.search(r"日运\s*\d", results_text)
     assert "本次暂无" not in results_text
