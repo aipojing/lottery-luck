@@ -437,10 +437,15 @@ class LotteryRepository:
         with self._connect() as connection:
             return payment_store.list_orders(connection, limit=limit)
 
-    def list_stale_pending_orders(self, created_before: str, limit: int = 40) -> list[dict[str, Any]]:
+    def list_stale_pending_orders(
+        self,
+        created_before: str,
+        limit: int = 40,
+        after: tuple[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
         with self._connect() as connection:
             return payment_store.list_stale_pending_orders(
-                connection, created_before=created_before, limit=limit
+                connection, created_before=created_before, limit=limit, after=after
             )
 
     def create_plan(self, client_id: str, payload: dict[str, Any]) -> dict[str, Any]:

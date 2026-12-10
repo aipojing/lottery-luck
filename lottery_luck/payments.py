@@ -14,10 +14,11 @@ import logging
 import os
 import re
 import secrets
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from . import alipay
@@ -389,7 +390,9 @@ def attach_paid_result(repo: Any, order_no: str | None, payload: dict[str, Any])
 
 
 RECONCILE_MIN_AGE = timedelta(minutes=15)
-RECONCILE_BATCH = 40
+RECONCILE_PAGE = 100
+# 对账 cron 每天只跑一次，单次要能清完一天的积压；Vercel 函数时限 300 秒，留出余量。
+RECONCILE_TIME_BUDGET_SECONDS = 240.0
 
 
 def reconcile_pending_orders(
@@ -397,20 +400,38 @@ def reconcile_pending_orders(
     settings: PaymentSettings,
     transport: GatewayTransport,
     now: datetime,
-) -> dict[str, int]:
-    """通知没到时，主动向支付宝核对超时仍待付的订单。已付入账，关闭或超时则标记关闭。"""
+    *,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """通知没到时，主动向支付宝核对超时仍待付的订单。已付入账，关闭或超时则标记关闭。
+
+    没有回看下限：所有创建满 RECONCILE_MIN_AGE 的待付订单都会被查到。按游标分页，
+    查不动的订单不会挡住后面的；剩余时间不够再查一笔时停下，下次再续。
+    """
     cutoff = (now - RECONCILE_MIN_AGE).astimezone(timezone.utc).isoformat(timespec="seconds")
-    orders = repo.list_stale_pending_orders(cutoff, limit=RECONCILE_BATCH)
-    settled = closed = skipped = 0
-    for order in orders:
-        outcome = _reconcile_one(repo, settings, transport, order, now)
-        if outcome == "paid":
-            settled += 1
-        elif outcome == "closed":
-            closed += 1
-        else:
-            skipped += 1
-    return {"checked": len(orders), "settled": settled, "closed": closed, "skipped": skipped}
+    deadline = clock() + RECONCILE_TIME_BUDGET_SECONDS - alipay.GATEWAY_TIMEOUT_SECONDS
+    outcomes: list[str] = []
+    cursor: tuple[str, str] | None = None
+    truncated = False
+    while not truncated:
+        page = repo.list_stale_pending_orders(cutoff, limit=RECONCILE_PAGE, after=cursor)
+        for order in page:
+            if clock() > deadline:
+                truncated = True
+                break
+            outcomes = [*outcomes, _reconcile_one(repo, settings, transport, order, now)]
+        if truncated or len(page) < RECONCILE_PAGE:
+            break
+        cursor = (str(page[-1]["created_at"]), str(page[-1]["order_no"]))
+    if truncated:
+        LOGGER.warning("reconcile stopped at time budget checked=%s", len(outcomes))
+    return {
+        "checked": len(outcomes),
+        "settled": outcomes.count("paid"),
+        "closed": outcomes.count("closed"),
+        "skipped": len(outcomes) - outcomes.count("paid") - outcomes.count("closed"),
+        "truncated": truncated,
+    }
 
 
 def _reconcile_one(

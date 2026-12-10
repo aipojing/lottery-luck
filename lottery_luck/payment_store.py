@@ -345,8 +345,11 @@ def list_stale_pending_orders(
     *,
     created_before: str,
     limit: int = 40,
+    after: tuple[str, str] | None = None,
 ) -> list[dict[str, Any]]:
+    """按 (created_at, order_no) 升序分页；after 是上一页最后一笔，用于跳过本轮已查过的订单。"""
     safe_limit = min(max(int(limit), 1), 100)
+    after_created, after_order_no = after if after is not None else ("", "")
 
     def operation() -> list[Any]:
         return connection.execute(
@@ -354,10 +357,11 @@ def list_stale_pending_orders(
             SELECT {ORDER_COLUMNS} FROM payment_orders
             WHERE status = 'pending' AND closed_at IS NULL AND refunded_at IS NULL
               AND created_at <= ?
+              AND (created_at > ? OR (created_at = ? AND order_no > ?))
             ORDER BY created_at, order_no
             LIMIT ?
             """,
-            (created_before, safe_limit),
+            (created_before, after_created, after_created, after_order_no, safe_limit),
         ).fetchall()
 
     return [order for row in _with_table(connection, operation) if (order := _row_to_order(row))]
