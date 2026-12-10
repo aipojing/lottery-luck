@@ -474,8 +474,11 @@ body:has(#threeDToolbox.is-tool-open) .research-view-tabs {
 }
 
 .oracle-board.is-idle .oracle-subtitle,
+.oracle-board.is-idle .oracle-date-label,
+.oracle-board.is-idle .oracle-date-meta,
+.oracle-board.is-idle .oracle-hint,
 .oracle-board.is-idle .score-label,
-.oracle-board.is-idle .score-value,
+.oracle-board.is-idle .score-line,
 .oracle-board.is-idle .numbers-stage {
   display: none;
 }
@@ -602,21 +605,55 @@ h1 {
   font-size: 17px;
 }
 
+.oracle-date-label {
+  margin: 18px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  letter-spacing: 0.18em;
+  line-height: 1.2;
+}
+
 .oracle-date {
   margin: 16px 0 0;
   color: var(--gold-soft);
   font-size: 24px;
   font-weight: 600;
   line-height: 1;
+  white-space: nowrap;
+}
+
+.oracle-date-label + .oracle-date {
+  margin-top: 8px;
+}
+
+.oracle-date-meta {
+  margin: 8px 0 0;
+  color: var(--gold);
+  font-size: 15px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.oracle-date-meta:empty {
+  display: none;
+}
+
+.oracle-hint {
+  max-width: min(360px, calc(100vw - 48px));
+  margin: 6px 0 0;
+  color: rgba(214, 169, 88, 0.72);
+  font-size: 13px;
+  line-height: 1.55;
 }
 
 .oracle-subtitle {
   display: flex;
   align-items: center;
   gap: 14px;
-  margin: 13px 0 0;
-  color: var(--muted);
-  font-size: 16px;
+  margin: 18px 0 0;
+  color: rgba(181, 139, 75, 0.72);
+  font-size: 12px;
+  letter-spacing: 0.04em;
 }
 
 .oracle-subtitle span + span::before {
@@ -630,14 +667,47 @@ h1 {
 }
 
 .score-label {
-  margin: 37px 0 0;
+  margin: 30px 0 0;
   color: var(--muted);
   font-size: 15px;
 }
 
+.score-line {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  margin: 2px 0 0;
+  white-space: nowrap;
+}
+
+.score-max {
+  color: var(--muted);
+  font-size: 18px;
+}
+
+.score-tier {
+  align-self: center;
+  padding: 3px 10px;
+  border: 1px solid rgba(214, 169, 88, 0.42);
+  border-radius: 999px;
+  color: var(--gold-pale);
+  font-size: 14px;
+  line-height: 1.2;
+  background: rgba(214, 169, 88, 0.1);
+}
+
+.score-tier:empty {
+  display: none;
+}
+
+.score-hint {
+  margin-top: 26px;
+}
+
 .score-value {
   position: relative;
-  margin-top: 2px;
   color: var(--gold-soft);
   font-size: clamp(66px, 7vw, 94px);
   font-weight: 400;
@@ -647,7 +717,7 @@ h1 {
     0 20px 48px rgba(211, 130, 24, 0.3);
 }
 
-.score-value::after {
+.score-line::after {
   position: absolute;
   left: 50%;
   bottom: -16px;

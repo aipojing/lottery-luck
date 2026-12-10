@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>数运合参 · 玄金私享盘</title>
     <link rel="icon" href="./favicon.ico" sizes="32x32" />
-    <link rel="stylesheet" href="./styles.css?v=20261209-ux" />
+    <link rel="stylesheet" href="./styles.css?v=20261210-oracle" />
     <link rel="stylesheet" href="./motion.css?v=20260712-cinematic-v1" />
   </head>
   <body class="home-page">
@@ -137,16 +137,23 @@
         <div class="oracle-copy">
           <span class="sr-only" id="fortuneNumber"></span>
           <div class="oracle-title-line">
-            <h1>今日财运号</h1>
+            <h1 id="oracleTitle">今日财运号</h1>
             <span class="oracle-seal" aria-hidden="true">吉</span>
           </div>
+          <p class="oracle-date-label" id="bestDateLabel">推荐开奖日</p>
           <p class="oracle-date" id="bestDate">输入生辰，起一盘属于你的号码</p>
-          <p class="oracle-subtitle">
-            <span id="latestIssue">最新期号 --</span>
-            <span>未来15天最佳开奖日</span>
+          <p class="oracle-date-meta" id="bestDateMeta"></p>
+          <p class="oracle-hint" id="bestDateHint">未来 15 天的开奖日里，这一天与你的生辰最合</p>
+          <p class="score-label" id="luckScoreLabel">财运指数</p>
+          <p class="score-line">
+            <strong class="score-value" id="luckScore"></strong>
+            <span class="score-max" id="luckScoreMax">/ 100</span>
+            <span class="score-tier" id="luckScoreTier"></span>
           </p>
-          <p class="score-label">财运指数</p>
-          <strong class="score-value" id="luckScore"></strong>
+          <p class="oracle-hint score-hint" id="luckScoreHint">这组号码与你那天运势的契合度，越高越合，仅供娱乐</p>
+          <p class="oracle-subtitle">
+            <span id="latestIssue"></span>
+          </p>
         </div>
 
         <div class="numbers-stage" aria-label="推荐号码">
@@ -506,9 +513,10 @@
     <script src="./request-deadline.js?v=20261209-ux" defer></script>
     <script src="./fortune-history.js?v=20261209-ux" defer></script>
     <script src="./payment.js?v=20261210-pending" defer></script>
-    <script src="./motion.js?v=20260712-cinematic-v1" defer></script>
+    <script src="./motion.js?v=20261210-oracle" defer></script>
     <script src="./product-client.js?v=20261209-client-id" defer></script>
     <script src="./paid-result.js?v=20261209-paid-result" defer></script>
-    <script src="./app.js?v=20261210-recover" defer></script>
+    <script src="./oracle-copy.js?v=20261210-oracle" defer></script>
+    <script src="./app.js?v=20261210-oracle" defer></script>
   </body>
 </html>

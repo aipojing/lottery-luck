@@ -69,6 +69,7 @@ def test_sparse_games_always_have_candidates_and_calendar(game_key, today):
 
     calendar = payload["fortune_report"]["daily_calendar"]
     assert calendar[0]["draw_date"] == payload["best_draw_date"]
+    assert calendar[0]["label"] == "推荐开奖日"
     dates = [row["draw_date"] for row in calendar]
     assert len(dates) == len(set(dates))
     assert dates == sorted(dates)

@@ -329,8 +329,14 @@ const els = {
   latestIssue: document.querySelector("#latestIssue"),
   latestDate: document.querySelector("#latestDate"),
   fortuneNumber: document.querySelector("#fortuneNumber"),
+  oracleTitle: document.querySelector("#oracleTitle"),
   bestDate: document.querySelector("#bestDate"),
+  bestDateMeta: document.querySelector("#bestDateMeta"),
   luckScore: document.querySelector("#luckScore"),
+  luckScoreMax: document.querySelector("#luckScoreMax"),
+  luckScoreTier: document.querySelector("#luckScoreTier"),
+  bestDateHint: document.querySelector("#bestDateHint"),
+  luckScoreHint: document.querySelector("#luckScoreHint"),
   oracleBoard: document.querySelector(".oracle-board"),
   predictionResults: document.querySelector("#predictionResults"),
   numberBalls: document.querySelector("#numberBalls"),
@@ -1592,9 +1598,50 @@ function renderTabs() {
   });
 }
 
+function renderLatestIssue(issue) {
+  if (!els.latestIssue) return;
+  const text = window.LotteryOracleCopy?.latestIssueText(issue) || "";
+  els.latestIssue.textContent = text;
+  if (els.latestIssue.parentElement) els.latestIssue.parentElement.hidden = !text;
+}
+
+function renderOracleHeader(payload) {
+  const copy = window.LotteryOracleCopy;
+  if (els.oracleTitle) els.oracleTitle.textContent = copy?.COPY.titleResult || "你的财运号";
+  if (copy && els.bestDateHint) els.bestDateHint.textContent = copy.COPY.dateHint;
+  if (copy && els.luckScoreHint) els.luckScoreHint.textContent = copy.COPY.scoreHint;
+  els.bestDate.textContent = formatOracleDate(payload.best_draw_date);
+  if (els.bestDateMeta) {
+    els.bestDateMeta.textContent = copy?.drawDateMeta({
+      gameLabel: GAME_LABELS[payload.game_key] || "",
+      targetIssue: payload.target_issue,
+      bestDrawDate: payload.best_draw_date,
+    }) || "";
+  }
+  const score = copy?.formatScore(payload.luck_score) || null;
+  els.luckScore.textContent = score ? score.value : "--";
+  if (els.luckScoreMax) els.luckScoreMax.hidden = !score;
+  if (els.luckScoreTier) {
+    els.luckScoreTier.textContent = score ? score.tier : "";
+    els.luckScoreTier.hidden = !score;
+  }
+  const freshIssue = payload.data_freshness?.latest_issue;
+  renderLatestIssue(freshIssue || currentGameMeta().latest_issue);
+}
+
+function renderIdleOracleHeader() {
+  if (els.oracleTitle) {
+    els.oracleTitle.textContent = window.LotteryOracleCopy?.COPY.titleIdle || "今日财运号";
+  }
+  els.bestDate.textContent = "输入生辰，起一盘属于你的号码";
+  if (els.bestDateMeta) els.bestDateMeta.textContent = "";
+  els.luckScore.textContent = "";
+  if (els.luckScoreTier) els.luckScoreTier.textContent = "";
+}
+
 function renderGameMeta() {
   const meta = currentGameMeta();
-  els.latestIssue.textContent = `最新期号 ${meta.latest_issue || "--"}`;
+  renderLatestIssue(meta.latest_issue);
   els.latestDate.textContent = formatDateTime(meta.latest_date);
   renderAnalysisEntry();
 }
@@ -1634,9 +1681,7 @@ function renderPrediction(payload) {
   state.currentPrediction = { main, special };
   const allNumbers = [...main, ...special];
   els.fortuneNumber.textContent = allNumbers.map(padNumber).join(" ") || "--";
-  els.bestDate.textContent = formatOracleDate(payload.best_draw_date);
-  els.luckScore.textContent =
-    payload.luck_score === undefined ? "--" : `${Math.round(Number(payload.luck_score))}`;
+  renderOracleHeader(payload);
 
   els.numberBalls.replaceChildren();
   main.forEach((number) => appendBall(number, ballClass(payload.game_key, false)));
@@ -2307,8 +2352,7 @@ function renderIdlePrediction() {
     els.predictionResults.classList.remove("is-generating");
   }
   els.fortuneNumber.textContent = "";
-  els.bestDate.textContent = "输入生辰，起一盘属于你的号码";
-  els.luckScore.textContent = "";
+  renderIdleOracleHeader();
   els.numberBalls.replaceChildren();
   els.drawCount.textContent = "近期走势";
   renderMiniNumbers(els.hotNumbers, [], []);
@@ -2665,7 +2709,7 @@ function renderFortuneHistory() {
     numbers.className = "history-numbers";
     numbers.textContent = record.number_text;
     const meta = document.createElement("span");
-    meta.textContent = `${record.input_summary} · ${record.wealth_pattern || "本命财格"} · 财运指数 ${record.luck_score || "--"}`;
+    meta.textContent = `${record.input_summary} · ${record.wealth_pattern || "本命财格"} · 财运指数 ${window.LotteryOracleCopy?.scoreSummary(record.luck_score) || "--"}`;
     const headline = document.createElement("small");
     headline.textContent = record.headline || "财运合参记录";
     const signSummary = document.createElement("small");
@@ -2723,6 +2767,9 @@ function renderProfileBook(records = readFortuneHistory()) {
   });
 }
 
+// 旧记录里推荐日的标签是「最佳开奖日」，新记录是「推荐开奖日」。
+const BEST_CALENDAR_LABELS = new Set(["推荐开奖日", "最佳开奖日"]);
+
 function renderDailyFortuneCalendar(records = readFortuneHistory()) {
   if (!els.dailyFortuneCalendar) return;
   els.dailyFortuneCalendar.replaceChildren();
@@ -2739,11 +2786,13 @@ function renderDailyFortuneCalendar(records = readFortuneHistory()) {
   }
   rows.slice(0, 5).forEach((row) => {
     const item = document.createElement("div");
-    item.className = `daily-fortune-item${row.label === "最佳开奖日" ? " best" : ""}`;
+    const isBest = BEST_CALENDAR_LABELS.has(row.label);
+    item.className = `daily-fortune-item${isBest ? " best" : ""}`;
     const day = document.createElement("strong");
     day.textContent = row.draw_date || "--";
     const meta = document.createElement("span");
-    meta.textContent = `${row.label || "开奖日"} · ${row.day_mode || "守"}财 · ${Math.round(Number(row.score || 0))}`;
+    const label = isBest ? "推荐开奖日" : row.label || "开奖日";
+    meta.textContent = `${label} · ${row.day_mode || "守"}财 · 日运 ${Math.round(Number(row.score || 0))}`;
     const advice = document.createElement("small");
     advice.textContent = row.advice || "宜先筛后取，忌临时追热。";
     item.append(day, meta, advice);

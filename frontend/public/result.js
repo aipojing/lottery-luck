@@ -421,7 +421,9 @@ function renderSummary(record, kind) {
   appendKeyValue(els.summary, "彩种", game);
   appendKeyValue(els.summary, "来源", source);
   appendKeyValue(els.summary, "目标期", record?.target_issue ? `第${record.target_issue}期` : "--");
-  appendKeyValue(els.summary, "开奖日期", record?.target_draw_date || record?.best_draw_date || "--");
+  // 首页本机记录只有 best_draw_date：那是按生辰挑出的推荐开奖日，不是已确定的目标期。
+  const dateLabel = !record?.target_draw_date && record?.best_draw_date ? "推荐开奖日" : "开奖日期";
+  appendKeyValue(els.summary, dateLabel, record?.target_draw_date || record?.best_draw_date || "--");
   appendKeyValue(els.summary, "状态", kind === "legacy" ? "旧版兼容" : STATUS_LABELS[record?.status] || (record?.status ? "其他状态" : "--"));
   appendKeyValue(els.summary, "创建", formatDateTime(record?.created_at));
   appendKeyValue(els.summary, "更新", formatDateTime(record?.updated_at));

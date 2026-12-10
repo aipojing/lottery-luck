@@ -203,7 +203,7 @@
     activateStep(4);
     renderNumbers(numbers);
     if (els.status) els.status.textContent = "起盘完成 · 财运号已落盘";
-    if (els.title) els.title.textContent = "今日财运号";
+    if (els.title) els.title.textContent = "你的财运号";
     setStageState("complete");
     if (!(await delay(1100, token))) return false;
     if (!isActive(context, token)) return false;

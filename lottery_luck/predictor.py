@@ -1311,7 +1311,7 @@ def _daily_calendar(
         rows.append(
             {
                 "draw_date": draw,
-                "label": "最佳开奖日" if index == 0 else f"备选日{index}",
+                "label": "推荐开奖日" if index == 0 else f"备选日{index}",
                 "day_mode": _day_mode(personal, draw),
                 "score": round(100.0 if index == 0 else max(45.0, score), 2),
                 "advice": str(profile.get("day_advice") or "宜先筛后取，忌临时追热。"),
