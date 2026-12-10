@@ -611,6 +611,18 @@ def test_product_client_is_loaded_before_page_scripts():
             assert html.index("./motion.js?v=") < html.index("./app.js?v=")
 
 
+HOME_SCRIPT_VERSIONS = {
+    "./payment.js?v=": "20261210-recover",
+    "./app.js?v=": "20261210-recover",
+}
+
+
+def test_home_payment_scripts_carry_the_current_cache_version():
+    html = client.get("/").text
+    for prefix, version in HOME_SCRIPT_VERSIONS.items():
+        assert f"{prefix}{version}" in html, prefix
+
+
 def test_product_client_asset_is_served():
     response = client.get("/product-client.js")
 

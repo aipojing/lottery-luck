@@ -138,12 +138,15 @@
     return `订单号 ${orderNo}，请保存。换浏览器可凭订单号找回。`;
   }
 
+  const RECOVER_INVALID_MESSAGE =
+    "请填写付款时的订单号，以及支付宝交易号的后 6 位（或更多）数字。";
+
   function recoverRequest(orderNo, tradeSuffix) {
     const order = String(orderNo || "").trim();
     const suffix = String(tradeSuffix || "").trim();
     if (!isOrderNo(order)) return null;
-    if (suffix && !/^\d{4,8}$/.test(suffix)) return null;
-    return suffix ? { order_no: order, trade_suffix: suffix } : { order_no: order };
+    if (!/^\d{6,32}$/.test(suffix)) return null;
+    return { order_no: order, trade_suffix: suffix };
   }
 
   function priceLabel(priceYuan) {
@@ -241,6 +244,7 @@
     creditLabel,
     savedOrderNotice,
     recoverRequest,
+    RECOVER_INVALID_MESSAGE,
     pollOrder,
     paymentFollowUp,
   });

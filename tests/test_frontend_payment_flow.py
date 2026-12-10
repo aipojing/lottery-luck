@@ -339,13 +339,13 @@ def test_home_shows_credits_and_recovers_an_order_in_a_new_browser(live_server_u
     browser_page.locator("#openRecoverPaymentButton").click()
     browser_page.wait_for_function("() => document.querySelector('#recoverPaymentDialog').open")
     browser_page.locator('#recoverPaymentForm input[name="order_no"]').fill(ORDER_NO)
-    browser_page.locator('#recoverPaymentForm input[name="trade_suffix"]').fill("0001")
+    browser_page.locator('#recoverPaymentForm input[name="trade_suffix"]').fill("000001")
     browser_page.locator('#recoverPaymentForm button[type="submit"]').click()
     browser_page.wait_for_function(
         "() => document.querySelector('#paymentOrderNotice').textContent.includes('请保存')"
     )
 
-    assert api.recover_bodies == [{"order_no": ORDER_NO, "trade_suffix": "0001"}]
+    assert api.recover_bodies == [{"order_no": ORDER_NO, "trade_suffix": "000001"}]
     assert ORDER_NO in browser_page.locator("#paymentOrderNotice").inner_text()
     assert "剩余起盘次数：1" in browser_page.locator("#paymentCreditNote").inner_text()
     assert "已找回未使用的起盘次数" in browser_page.locator("#generateFeedback").inner_text()
@@ -369,6 +369,7 @@ def test_recover_shows_a_stored_result(live_server_url, browser_page):
     _open_home(browser_page, live_server_url)
     browser_page.locator("#openRecoverPaymentButton").click()
     browser_page.locator('#recoverPaymentForm input[name="order_no"]').fill(ORDER_NO)
+    browser_page.locator('#recoverPaymentForm input[name="trade_suffix"]').fill("000001")
     browser_page.locator('#recoverPaymentForm button[type="submit"]').click()
     browser_page.wait_for_function(
         "() => document.querySelector('#generateFeedback').textContent.includes('已找回')"
@@ -380,18 +381,50 @@ def test_recover_shows_a_stored_result(live_server_url, browser_page):
     assert api.result_reads == 1
 
 
+def test_recover_requires_six_trade_digits_and_explains_where_to_find_them(live_server_url, browser_page):
+    api = PaymentApi(browser_page, live_server_url)
+    _open_home(browser_page, live_server_url)
+    browser_page.locator("#openRecoverPaymentButton").click()
+    browser_page.wait_for_function("() => document.querySelector('#recoverPaymentDialog').open")
+
+    dialog_text = browser_page.locator("#recoverPaymentDialog").inner_text()
+    assert "选填" not in dialog_text
+    assert "订单号/交易号" in dialog_text
+    assert "支付宝账单" in dialog_text
+    suffix = browser_page.locator('#recoverPaymentForm input[name="trade_suffix"]')
+    assert suffix.get_attribute("required") is not None
+
+    browser_page.locator('#recoverPaymentForm input[name="order_no"]').fill(ORDER_NO)
+    suffix.fill("0001")
+    browser_page.evaluate(
+        "() => document.querySelector('#recoverPaymentForm').dispatchEvent("
+        "new Event('submit', { cancelable: true }))"
+    )
+    browser_page.wait_for_function(
+        "() => document.querySelector('#recoverPaymentFeedback').textContent.includes('6 位')"
+    )
+    assert api.recover_bodies == []
+    assert browser_page.evaluate(
+        "() => window.LotteryPayment.recoverRequest('%s', '0001')" % ORDER_NO
+    ) is None
+    assert browser_page.evaluate(
+        "() => window.LotteryPayment.recoverRequest('%s', '')" % ORDER_NO
+    ) is None
+
+
 def test_wrong_recover_order_does_not_reveal_whether_it_exists(live_server_url, browser_page):
     api = PaymentApi(browser_page, live_server_url, status_payload={**STATUS_UNPAID, "available_credits": 0})
     api.recover_status = 404
     _open_home(browser_page, live_server_url)
     browser_page.locator("#openRecoverPaymentButton").click()
     browser_page.locator('#recoverPaymentForm input[name="order_no"]').fill("LL20260101000000abcdefabcd")
+    browser_page.locator('#recoverPaymentForm input[name="trade_suffix"]').fill("123456")
     browser_page.locator('#recoverPaymentForm button[type="submit"]').click()
     browser_page.wait_for_function(
         "() => document.querySelector('#recoverPaymentFeedback').textContent.includes('没有找到')"
     )
 
-    assert api.recover_bodies == [{"order_no": "LL20260101000000abcdefabcd"}]
+    assert api.recover_bodies == [{"order_no": "LL20260101000000abcdefabcd", "trade_suffix": "123456"}]
     assert "剩余起盘次数：0" in browser_page.locator("#paymentCreditNote").inner_text()
     api.recover_status = 429
     browser_page.locator('#recoverPaymentForm button[type="submit"]').click()

@@ -181,6 +181,9 @@ WRITING_CALLS = [
     lambda repo: repo.mark_payment_order_paid(LEGACY_ROWS[2][0], trade_no="T-1", now=NOW),
     lambda repo: repo.mark_payment_order_refunded(LEGACY_ROWS[0][0], now=NOW),
     lambda repo: repo.mark_payment_order_closed(LEGACY_ROWS[2][0], now=NOW),
+    lambda repo: repo.rebind_payment_order(
+        order_no=LEGACY_ROWS[1][0], client_id="client-legacy-0009", trade_suffix="000012", now=NOW
+    ),
 ]
 
 
@@ -198,8 +201,8 @@ def test_read_entry_points_migrate_a_legacy_table_without_touching_rows(repo, le
 
 @pytest.mark.parametrize("call", WRITING_CALLS)
 def test_write_entry_points_succeed_on_a_legacy_table(repo, legacy_db, call):
-    assert call(repo) is not False
-    assert {"closed_at", "refunded_at"} <= _payment_columns(legacy_db)
+    assert call(repo)
+    assert {"closed_at", "refunded_at", "rebound_at", "recover_failures"} <= _payment_columns(legacy_db)
 
 
 def test_lifespan_migrates_payment_table_even_when_payment_is_off(legacy_db, monkeypatch):

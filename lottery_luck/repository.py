@@ -413,7 +413,7 @@ class LotteryRepository:
         *,
         order_no: str,
         client_id: str,
-        trade_suffix: str = "",
+        trade_suffix: str,
         now: datetime | None = None,
     ) -> dict[str, Any] | None:
         with self._connect() as connection:

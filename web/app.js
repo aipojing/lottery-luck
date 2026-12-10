@@ -824,7 +824,7 @@ async function submitRecoverPayment(event) {
   const request = window.LotteryPayment.recoverRequest(form.get("order_no"), form.get("trade_suffix"));
   if (!request) {
     if (els.recoverPaymentFeedback) {
-      els.recoverPaymentFeedback.textContent = "请填写付款时的订单号。交易号后四位只填数字。";
+      els.recoverPaymentFeedback.textContent = window.LotteryPayment.RECOVER_INVALID_MESSAGE;
     }
     return;
   }
@@ -839,7 +839,7 @@ async function submitRecoverPayment(event) {
     if (!els.recoverPaymentFeedback) return;
     els.recoverPaymentFeedback.textContent = error?.status === 429
       ? "尝试次数过多，请稍后再试。"
-      : "没有找到可找回的订单。";
+      : "没有找到可找回的订单。每笔订单只能找回一次，多次填错交易号会锁定。";
   }
 }
 

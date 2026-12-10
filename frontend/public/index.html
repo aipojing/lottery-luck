@@ -74,15 +74,15 @@
             <button class="text-action" id="closeRecoverPaymentButton" type="button">关闭</button>
           </div>
           <p class="payment-dialog-hint" id="recoverPaymentHint">
-            输入付款时保存的订单号。手边有支付宝交易号时，可再填后四位。
+            输入付款时保存的订单号，以及支付宝交易号的后 6 位。交易号在支付宝账单详情的「订单号/交易号」里能找到。每笔订单只能找回一次。
           </p>
           <label>
             <span>订单号</span>
             <input name="order_no" autocomplete="off" maxlength="64" required placeholder="例如：LL20261208123000abcdef" />
           </label>
           <label>
-            <span>交易号后四位（选填）</span>
-            <input name="trade_suffix" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="例如：0001" />
+            <span>支付宝交易号后 6 位</span>
+            <input name="trade_suffix" inputmode="numeric" autocomplete="off" maxlength="32" minlength="6" pattern="\d{6,32}" required placeholder="例如：123456" />
           </label>
           <p class="payment-dialog-hint" id="recoverPaymentFeedback" role="status"></p>
           <div class="payment-dialog-actions">
@@ -505,10 +505,10 @@
 
     <script src="./request-deadline.js?v=20261209-ux" defer></script>
     <script src="./fortune-history.js?v=20261209-ux" defer></script>
-    <script src="./payment.js?v=20261209-ux" defer></script>
+    <script src="./payment.js?v=20261210-recover" defer></script>
     <script src="./motion.js?v=20260712-cinematic-v1" defer></script>
     <script src="./product-client.js?v=20261209-client-id" defer></script>
     <script src="./paid-result.js?v=20261209-paid-result" defer></script>
-    <script src="./app.js?v=20261209-ux" defer></script>
+    <script src="./app.js?v=20261210-recover" defer></script>
   </body>
 </html>

@@ -8,12 +8,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import threading
 from datetime import datetime, timezone
 from typing import Any, Callable, TypeVar
 
+LOGGER = logging.getLogger(__name__)
 STATUS_PENDING = "pending"
 STATUS_PAID = "paid"
 STATUS_USED = "used"
@@ -32,7 +34,9 @@ CREATE TABLE IF NOT EXISTS payment_orders (
   checked_at TEXT,
   updated_at TEXT NOT NULL,
   closed_at TEXT,
-  refunded_at TEXT
+  refunded_at TEXT,
+  rebound_at TEXT,
+  recover_failures INTEGER NOT NULL DEFAULT 0
 )
 """
 
@@ -56,10 +60,22 @@ ON prediction_results (client_id, created_at)
 """
 
 MAX_PREDICTION_RESULT_CHARS = 200_000
+# 凭订单号找回：同一订单累计猜错交易号这么多次后锁定找回，换浏览器、换网络也不能再试。
+MAX_RECOVER_FAILURES = 5
+TRADE_SUFFIX_PATTERN = re.compile(r"\d{6,32}")
+CLIENT_ID_LOG_PREFIX = 8
 
 ORDER_COLUMNS = (
     "order_no, client_id, amount_cents, status, alipay_trade_no, "
-    "created_at, paid_at, used_at, checked_at, closed_at, refunded_at"
+    "created_at, paid_at, used_at, checked_at, closed_at, refunded_at, "
+    "rebound_at, recover_failures"
+)
+# 后来才加的列：(列名, 类型定义)。基线旧表没有，入口遇到 no such column 时补上。
+_ADDED_PAYMENT_COLUMNS = (
+    ("closed_at", "TEXT"),
+    ("refunded_at", "TEXT"),
+    ("rebound_at", "TEXT"),
+    ("recover_failures", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 _SCHEMA_LOCK = threading.Lock()
@@ -72,15 +88,15 @@ def ensure_payment_orders_table(connection: Any) -> None:
         connection.execute(CREATE_PAYMENT_ORDERS_CLIENT_INDEX_SQL)
         connection.execute(CREATE_PREDICTION_RESULTS_SQL)
         connection.execute(CREATE_PREDICTION_RESULTS_CLIENT_INDEX_SQL)
-        _add_payment_column(connection, "closed_at")
-        _add_payment_column(connection, "refunded_at")
+        for name, definition in _ADDED_PAYMENT_COLUMNS:
+            _add_payment_column(connection, name, definition)
         connection.commit()
 
 
-def _add_payment_column(connection: Any, name: str) -> None:
-    """旧库没有关闭、退款时间。列已存在时忽略，避免每次启动报错。"""
+def _add_payment_column(connection: Any, name: str, definition: str) -> None:
+    """旧库缺少后来加的列。列已存在时忽略，避免每次启动报错。"""
     try:
-        connection.execute(f"ALTER TABLE payment_orders ADD COLUMN {name} TEXT")
+        connection.execute(f"ALTER TABLE payment_orders ADD COLUMN {name} {definition}")
     except Exception as exc:
         if "duplicate column" not in str(exc).lower():
             raise
@@ -428,27 +444,66 @@ def rebind_paid_order(
     *,
     order_no: str,
     client_id: str,
-    trade_suffix: str = "",
+    trade_suffix: str,
     now: datetime | None = None,
 ) -> dict[str, Any] | None:
-    """把已支付或已使用的订单转到当前浏览器。未支付、不存在、交易号尾号不对都返回 None。"""
+    """把已支付或已使用的订单转到当前浏览器，每笔订单只能转一次。
+
+    交易号尾号必填（至少 6 位数字）。不存在、未支付、已退款、已转过、尾号不对、
+    猜错次数用完都返回 None，调用方据此给出同一个“找不到”。
+    """
     order = find_order(connection, order_no)
-    if order is None or order["status"] not in {STATUS_PAID, STATUS_USED}:
+    if order is None or not _recover_open(order):
         return None
     if not _trade_suffix_matches(order.get("alipay_trade_no"), trade_suffix):
+        _record_recover_failure(connection, order_no, now)
         return None
+    if order["client_id"] == client_id:
+        return order
     if not _move_order_owner(connection, order_no, client_id, now):
         return None
+    LOGGER.info(
+        "payment order rebound order_no=%s from=%s to=%s",
+        order_no,
+        str(order["client_id"])[:CLIENT_ID_LOG_PREFIX],
+        client_id[:CLIENT_ID_LOG_PREFIX],
+    )
     return find_order(connection, order_no)
+
+
+def _recover_open(order: dict[str, Any]) -> bool:
+    return (
+        order["status"] in {STATUS_PAID, STATUS_USED}
+        and not order.get("refunded_at")
+        and not order.get("rebound_at")
+        and int(order.get("recover_failures") or 0) < MAX_RECOVER_FAILURES
+    )
 
 
 def _trade_suffix_matches(trade_no: Any, trade_suffix: str) -> bool:
     suffix = str(trade_suffix or "").strip()
-    if not suffix:
-        return True
-    if not re.fullmatch(r"\d{4,8}", suffix):
+    stored = str(trade_no or "")
+    if not stored or not TRADE_SUFFIX_PATTERN.fullmatch(suffix):
         return False
-    return str(trade_no or "").endswith(suffix)
+    return stored.endswith(suffix)
+
+
+def _record_recover_failure(connection: Any, order_no: str, now: datetime | None) -> None:
+    stamp = _iso(now)
+
+    def operation() -> None:
+        connection.execute(
+            """
+            UPDATE payment_orders
+            SET recover_failures = COALESCE(recover_failures, 0) + 1, updated_at = ?
+            WHERE order_no = ?
+            """,
+            (stamp, order_no),
+        )
+        connection.commit()
+
+    _with_table(connection, operation)
+    LOGGER.warning("payment order recover rejected order_no=%s", order_no)
 
 
 def _move_order_owner(connection: Any, order_no: str, client_id: str, now: datetime | None) -> bool:
@@ -460,11 +515,12 @@ def _move_order_owner(connection: Any, order_no: str, client_id: str, now: datet
             cursor = connection.execute(
                 """
                 UPDATE payment_orders
-                SET client_id = ?, updated_at = ?
+                SET client_id = ?, rebound_at = ?, updated_at = ?
                 WHERE order_no = ? AND status IN ('paid', 'used')
-                  AND refunded_at IS NULL AND closed_at IS NULL
+                  AND refunded_at IS NULL AND closed_at IS NULL AND rebound_at IS NULL
+                  AND COALESCE(recover_failures, 0) < ?
                 """,
-                (client_id, stamp, order_no),
+                (client_id, stamp, stamp, order_no, MAX_RECOVER_FAILURES),
             )
             if int(cursor.rowcount) != 1:
                 connection.rollback()

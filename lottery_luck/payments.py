@@ -24,7 +24,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from . import alipay
 from .alipay import AlipayConfig, GatewayTransport, TradeRecord
 from .config import env_flag
-from .payment_store import STATUS_PAID, STATUS_PENDING, STATUS_USED
+from .payment_store import STATUS_PAID, STATUS_PENDING, STATUS_USED, TRADE_SUFFIX_PATTERN
 
 LOGGER = logging.getLogger(__name__)
 
@@ -156,12 +156,15 @@ def recover_order(
     trade_suffix: str,
     now: datetime,
 ) -> dict[str, Any] | None:
-    """凭订单号把已支付订单转到当前浏览器。任何不匹配都返回 None，避免暴露订单是否存在。"""
+    """凭订单号加支付宝交易号尾号（至少 6 位）把已支付订单转到当前浏览器。
+
+    任何不匹配都返回 None，避免暴露订单是否存在。
+    """
     normalized = str(order_no or "").strip()
     suffix = str(trade_suffix or "").strip()
     if not alipay.ORDER_NO_PATTERN.fullmatch(normalized):
         return None
-    if suffix and not re.fullmatch(r"\d{4,8}", suffix):
+    if not TRADE_SUFFIX_PATTERN.fullmatch(suffix):
         return None
     return repo.rebind_payment_order(
         order_no=normalized,
