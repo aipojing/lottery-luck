@@ -376,9 +376,12 @@ class LotteryRepository:
         self,
         client_id: str,
         now: datetime | None = None,
+        exclude: frozenset[str] = frozenset(),
     ) -> str | None:
         with self._connect() as connection:
-            return payment_store.claim_paid_order(connection, client_id, now=now)
+            return payment_store.claim_paid_order(
+                connection, client_id, now=now, exclude=exclude
+            )
 
     def release_prediction_credit(self, order_no: str, now: datetime | None = None) -> bool:
         with self._connect() as connection:

@@ -226,15 +226,19 @@ def count_available(connection: Any, client_id: str) -> int:
     return int(row[0]) if row is not None else 0
 
 
-def _oldest_paid_order_no(connection: Any, client_id: str) -> str | None:
+def _oldest_paid_order_no(
+    connection: Any, client_id: str, exclude: frozenset[str] = frozenset()
+) -> str | None:
+    skipped = sorted(exclude)
+    not_in = f"AND order_no NOT IN ({', '.join('?' for _ in skipped)})" if skipped else ""
     row = connection.execute(
-        """
+        f"""
         SELECT order_no FROM payment_orders
-        WHERE client_id = ? AND status = 'paid' AND refunded_at IS NULL
+        WHERE client_id = ? AND status = 'paid' AND refunded_at IS NULL {not_in}
         ORDER BY paid_at, order_no
         LIMIT 1
         """,
-        (client_id,),
+        (client_id, *skipped),
     ).fetchone()
     return str(row[0]) if row is not None else None
 
@@ -257,8 +261,10 @@ def claim_paid_order(
     client_id: str,
     *,
     now: datetime | None = None,
+    exclude: frozenset[str] = frozenset(),
 ) -> str | None:
-    """原子地消耗该 client 最早的一笔已付未用订单，返回订单号；没有可用资格返回 None。
+    """原子地消耗该 client 最早的一笔已付未用订单（跳过 exclude 里的），返回订单号；
+    没有可用资格返回 None。
 
     先选出候选，再用 `WHERE status = 'paid'` 的条件 UPDATE 抢占；影响行数为 0 说明被并发
     请求抢走，换下一笔重试，因此同一笔订单永远只会被一次起盘用掉。
@@ -267,7 +273,7 @@ def claim_paid_order(
 
     def operation() -> str | None:
         for _ in range(MAX_CLAIM_ATTEMPTS):
-            order_no = _oldest_paid_order_no(connection, client_id)
+            order_no = _oldest_paid_order_no(connection, client_id, exclude)
             if order_no is None:
                 return None
             if _mark_used(connection, order_no, stamp):

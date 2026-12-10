@@ -757,13 +757,22 @@ def cron_crawl(
     return {"ok": True, "results": [cwl_result["task"], sports_result["task"]]}
 
 
-def _refund_counted(repo: LotteryRepository, order_no: str) -> bool:
-    """占用一次退回名额。计数本身失败时照样退回次数，只记日志，不让订单停在已用。"""
+def _count_model_retry(repo: LotteryRepository, order_no: str) -> None:
+    """模型失败时给这笔订单记一次重试。计数失败只记日志：次数照样退回，不让订单停在已用。"""
     try:
-        return take_predict_refund(repo, order_no)
+        take_predict_refund(repo, order_no)
     except Exception:
         LOGGER.exception("predict refund counter failed order_no=%s; refunding anyway", order_no)
-        return True
+
+
+def _claim_paid_order(repo: LotteryRepository, raw_client_id: str | None) -> str | None:
+    """消耗一笔已付订单，跳过重试名额已用完的；该客户全部订单都用完时 429。"""
+    try:
+        return claim_paid_prediction(
+            repo, raw_client_id, lambda order_no: predict_refund_exhausted(repo, order_no)
+        )
+    except payments.PredictRetryExhausted as exc:
+        raise refund_retry_exception() from exc
 
 
 @app.post("/api/predict")
@@ -786,16 +795,16 @@ def predict(
     use_quota = quota_enabled()
     quota_result = None
     quota_refunded = False
-    skip_refund = False
     paid_order_no: str | None = None
 
-    def refund_consumed_quota() -> None:
+    def refund_consumed_quota(*, model_failed: bool = False) -> None:
         nonlocal quota_refunded
-        if quota_refunded or skip_refund:
+        if quota_refunded:
             return
         quota_refunded = True
-        if not paid_order_no or _refund_counted(repo, paid_order_no):
-            payments.release_predict_credit(repo, paid_order_no)
+        if paid_order_no and model_failed:
+            _count_model_retry(repo, paid_order_no)
+        payments.release_predict_credit(repo, paid_order_no)
         if not quota_result or not quota_result.get("allowed"):
             return
         try:
@@ -805,11 +814,7 @@ def predict(
 
     try:
         # 开启收费时先原子地消耗一笔已付未用订单；之后任何失败都会在下方退回。
-        paid_order_no = claim_paid_prediction(repo, x_lottery_client_id)
-        if paid_order_no and predict_refund_exhausted(repo, paid_order_no):
-            skip_refund = True
-            payments.release_predict_credit(repo, paid_order_no)
-            raise refund_retry_exception()
+        paid_order_no = _claim_paid_order(repo, x_lottery_client_id)
         if use_quota and request.consume_quota and client_id:
             quota_result = repo.consume_prediction_quota(
                 client_id,
@@ -838,7 +843,8 @@ def predict(
             payload["quota"] = repo.quota_status(client_id)
         return payments.attach_paid_result(repo, paid_order_no, payload)
     except (AiAuthenticationError, AiProviderResponseError, AiServiceUnavailableError) as exc:
-        refund_consumed_quota()
+        # 只有模型失败才占用这笔订单的重试名额；校验失败、开奖数据不可用等不计。
+        refund_consumed_quota(model_failed=True)
         raise _ai_http_exception(exc) from exc
     except ValueError:
         refund_consumed_quota()

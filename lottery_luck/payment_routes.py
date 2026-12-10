@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any
+from typing import Annotated, Any, Callable
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -60,10 +60,17 @@ def payment_required_exception(price_cents: int) -> HTTPException:
     )
 
 
-def claim_paid_prediction(repo: LotteryRepository, raw_client_id: str | None) -> str | None:
-    """供 /api/predict 使用：开启收费时消耗一次资格，没有则 402；关闭收费返回 None。"""
+def claim_paid_prediction(
+    repo: LotteryRepository,
+    raw_client_id: str | None,
+    exhausted: Callable[[str], bool] | None = None,
+) -> str | None:
+    """供 /api/predict 使用：开启收费时消耗一次资格，没有则 402；关闭收费返回 None。
+
+    重试名额用完的订单由 exhausted 判定并跳过；全部用完时 PredictRetryExhausted 原样抛出。
+    """
     try:
-        return payments.claim_predict_credit(repo, raw_client_id)
+        return payments.claim_predict_credit(repo, raw_client_id, exhausted)
     except payments.PaymentRequired as exc:
         raise payment_required_exception(exc.price_cents) from exc
     except payments.PaymentConfigError as exc:

@@ -18,6 +18,7 @@ from lottery_luck.ai_features import (
 )
 from lottery_luck.api import app, get_repository
 from lottery_luck.config import DB_PATH
+from lottery_luck.predictor import PredictionEngine
 from lottery_luck.repository import LotteryRepository
 
 CLIENT = "client-predict-0001"
@@ -321,6 +322,45 @@ def test_same_order_stops_calling_the_model_after_three_refunds(paying, repo, mo
     assert len(calls) == 3
 
 
+def test_exhausted_order_does_not_block_another_paid_order(paying, repo, monkeypatch):
+    _FailingProvider.calls = []
+    monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", _FailingProvider)
+    first = "LLskip00000000000000000001"
+    _paid_order(repo, first)
+    for _ in range(3):
+        assert _predict(paying).status_code == 502
+    later = "LLskip00000000000000000002"
+    repo.create_payment_order(order_no=later, client_id=CLIENT, amount_cents=100, now=NOW)
+    assert repo.mark_payment_order_paid(later, trade_no="T-later", now=NOW.replace(hour=5))
+    monkeypatch.setattr("lottery_luck.api.DeepSeekFlashProvider", _QuietProvider)
+
+    response = _predict(paying)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["payment_order_no"] == later
+    assert _status(repo, first) == "paid"
+    assert _status(repo, later) == "used"
+
+
+def test_failures_unrelated_to_the_model_do_not_use_retry_slots(paying, repo, monkeypatch):
+    order_no = "LLnonai0000000000000000001"
+    _paid_order(repo, order_no)
+    original = PredictionEngine.predict
+
+    def broken(*args, **kwargs):
+        raise ValueError("bad input")
+
+    monkeypatch.setattr(PredictionEngine, "predict", broken)
+    for _ in range(4):
+        assert _predict(paying).status_code == 400
+    monkeypatch.setattr(PredictionEngine, "predict", original)
+
+    response = _predict(paying)
+
+    assert response.status_code == 200, response.text
+    assert _status(repo, order_no) == "used"
+
+
 def test_preview_without_payment_does_not_construct_the_model(monkeypatch):
     monkeypatch.setenv("VERCEL_ENV", "preview")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "preview-should-not-be-used")
@@ -401,8 +441,8 @@ def test_claim_skips_order_taken_between_select_and_update(repo, monkeypatch):
     original = payment_store._oldest_paid_order_no
     stolen = []
 
-    def racing_select(connection, client_id):
-        order_no = original(connection, client_id)
+    def racing_select(connection, client_id, exclude=frozenset()):
+        order_no = original(connection, client_id, exclude)
         if not stolen:
             # 另一个请求在本请求 SELECT 之后、UPDATE 之前抢走了这一笔。
             stolen.append(order_no)

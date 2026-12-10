@@ -65,6 +65,10 @@ class PaymentRequired(Exception):
         self.price_cents = price_cents
 
 
+class PredictRetryExhausted(Exception):
+    """该客户所有已付订单的起盘重试名额都用完了。"""
+
+
 @dataclass(frozen=True)
 class PaymentSettings:
     price_cents: int
@@ -385,18 +389,37 @@ def _close_or_refund(
 # ---------------------------------------------------------------- 起盘资格
 
 
-def claim_predict_credit(repo: Any, raw_client_id: str | None) -> str | None:
-    """开启收费时原子地消耗一次资格并返回订单号；未开启收费返回 None。"""
+MAX_SKIPPED_CLAIMS = 10
+
+
+def claim_predict_credit(
+    repo: Any,
+    raw_client_id: str | None,
+    exhausted: Callable[[str], bool] | None = None,
+) -> str | None:
+    """开启收费时原子地消耗一次资格并返回订单号；未开启收费返回 None。
+
+    exhausted 判定某笔订单的重试名额已用完：这样的订单退回后跳过，改用下一笔。
+    全部已付订单都用完名额时抛 PredictRetryExhausted，一笔都没有时抛 PaymentRequired。
+    """
     if not payment_enabled():
         return None
     price = predict_price_cents()
     client_id = valid_client_id(raw_client_id)
     if client_id is None:
         raise PaymentRequired(price)
-    order_no = repo.claim_prediction_credit(client_id)
-    if order_no is None:
-        raise PaymentRequired(price)
-    return order_no
+    skipped: frozenset[str] = frozenset()
+    for _ in range(MAX_SKIPPED_CLAIMS + 1):
+        order_no = repo.claim_prediction_credit(client_id, exclude=skipped)
+        if order_no is None:
+            break
+        if exhausted is None or not exhausted(order_no):
+            return order_no
+        release_predict_credit(repo, order_no)
+        skipped = skipped | {order_no}
+    if skipped:
+        raise PredictRetryExhausted()
+    raise PaymentRequired(price)
 
 
 def attach_paid_result(repo: Any, order_no: str | None, payload: dict[str, Any]) -> dict[str, Any]:
