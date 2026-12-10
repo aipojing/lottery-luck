@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -328,6 +329,18 @@ def test_health_status_is_ok_when_visible_games_are_claimable():
     assert all(game["status"] == "fresh" for game in payload["data"].values())
 
 
+def test_favicon_is_served_and_every_page_links_the_same_icon():
+    root = Path(__file__).resolve().parents[1]
+    response = client.get("/favicon.ico")
+
+    assert response.status_code == 200
+    assert response.content == (root / "web" / "favicon.ico").read_bytes()
+    assert (root / "frontend" / "public" / "favicon.ico").read_bytes() == response.content
+    for page in sorted((root / "web").glob("*.html")):
+        icons = re.findall(r'rel="(?:shortcut )?icon"[^>]*href="([^"]+)"', page.read_text(encoding="utf-8"))
+        assert set(icons) <= {"./favicon.ico"}, page.name
+
+
 def test_root_serves_frontend_shell():
     response = client.get("/")
 
@@ -359,7 +372,7 @@ def test_root_serves_frontend_shell():
     assert "meta-divider" not in response.text
     assert 'href="./analysis.html' in response.text
     assert 'href="./privacy.html"' in response.text
-    assert 'rel="icon" href="./assets/black-gold-stone.png"' in response.text
+    assert 'rel="icon" href="./favicon.ico"' in response.text
     assert "隐私提示" not in response.text
     assert "第三方 AI" not in response.text
     assert "派生五行向量" not in response.text
