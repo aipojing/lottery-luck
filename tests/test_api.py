@@ -702,6 +702,9 @@ def test_lifespan_initializes_product_event_and_plan_schema_before_serving(monke
         def initialize_plan_schema(self):
             calls.append("plans")
 
+        def initialize_payment_schema(self):
+            calls.append("payments")
+
         def initialize_write_limits_schema(self):
             calls.append("limits")
 
@@ -726,6 +729,7 @@ def test_lifespan_initializes_product_event_and_plan_schema_before_serving(monke
     assert calls == [
         "events",
         "plans",
+        "payments",
         "limits",
         "prune-events",
         "prune-limits",

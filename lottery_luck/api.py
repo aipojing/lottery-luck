@@ -95,8 +95,9 @@ async def lifespan(app: FastAPI):
         repo = LotteryRepository()
         repo.initialize_product_events_schema()
         repo.initialize_plan_schema()
+        # 支付表迁移不看收费开关：关闭收费时通知和对账仍会入账。
+        repo.initialize_payment_schema()
         if payments.payment_enabled():
-            repo.initialize_payment_schema()
             _log_payment_configuration_problem()
         if remote_database_enabled():
             repo.initialize_write_limits_schema()

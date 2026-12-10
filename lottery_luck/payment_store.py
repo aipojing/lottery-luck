@@ -86,15 +86,24 @@ def _add_payment_column(connection: Any, name: str) -> None:
             raise
 
 
+_SCHEMA_ERROR_MARKERS = ("no such table", "no such column")
+
+
+def _is_schema_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return any(marker in message for marker in _SCHEMA_ERROR_MARKERS)
+
+
 def _with_table(connection: Any, operation: Callable[[], T]) -> T:
-    """首次使用时建表：与 write_limits 一样，遇到 no such table 再建表重试一次。"""
+    """首次使用时建表补列，再重试一次。
+
+    线上旧表缺少后来加的列时报 no such column；serverless 冷启动不保证跑 lifespan，
+    所以每个入口都要能自己迁移。libSQL 的异常类型不是 sqlite3 的，只能按消息识别。
+    """
     try:
         return operation()
-    except sqlite3.OperationalError as exc:
-        if "no such table" not in str(exc).lower():
-            raise
-    except Exception as exc:  # libSQL 的异常类型不是 sqlite3 的，只能按消息识别
-        if "no such table" not in str(exc).lower():
+    except Exception as exc:
+        if not _is_schema_error(exc):
             raise
     if getattr(connection, "in_transaction", False):
         connection.rollback()
