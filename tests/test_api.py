@@ -462,6 +462,11 @@ def test_result_page_serves_fortune_detail_shell():
     assert "不构成投注建议" in response.text
 
 
+def test_privacy_page_states_paid_result_retention():
+    text = client.get("/privacy.html").text
+    assert "起盘结果在服务端保留 30 天用于找回" in text
+
+
 def test_privacy_page_serves_ai_data_boundary():
     response = client.get("/privacy.html")
 

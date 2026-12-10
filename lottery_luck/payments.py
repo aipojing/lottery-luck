@@ -447,6 +447,19 @@ def attach_paid_result(repo: Any, order_no: str | None, payload: dict[str, Any])
     return enriched
 
 
+RESULT_RETENTION = timedelta(days=30)
+
+
+def prune_old_results(repo: Any, now: datetime) -> int:
+    """起盘结果只保留 RESULT_RETENTION 用于找回。清理失败只记日志，不影响对账。"""
+    cutoff = (now - RESULT_RETENTION).astimezone(timezone.utc).isoformat(timespec="seconds")
+    try:
+        return repo.prune_prediction_results(cutoff)
+    except Exception:
+        LOGGER.exception("prediction result pruning failed")
+        return 0
+
+
 RECONCILE_MIN_AGE = timedelta(minutes=15)
 RECONCILE_PAGE = 100
 # 对账 cron 每天只跑一次，单次要能清完一天的积压；Vercel 函数时限 300 秒，留出余量。

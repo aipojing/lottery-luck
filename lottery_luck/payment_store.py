@@ -435,6 +435,20 @@ def save_prediction_result(
     return _with_table(connection, operation)
 
 
+def prune_prediction_results(connection: Any, *, created_before: str) -> int:
+    """删除创建早于 created_before 的起盘结果（保留期之外），返回删除条数。"""
+
+    def operation() -> int:
+        cursor = connection.execute(
+            "DELETE FROM prediction_results WHERE created_at < ?",
+            (created_before,),
+        )
+        connection.commit()
+        return max(int(cursor.rowcount), 0)
+
+    return _with_table(connection, operation)
+
+
 def find_prediction_result(connection: Any, order_no: str) -> dict[str, Any] | None:
     def operation() -> Any:
         return connection.execute(

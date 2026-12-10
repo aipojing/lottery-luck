@@ -407,6 +407,12 @@ class LotteryRepository:
         with self._connect() as connection:
             return payment_store.find_prediction_result(connection, order_no)
 
+    def prune_prediction_results(self, created_before: str) -> int:
+        with self._connect() as connection:
+            return payment_store.prune_prediction_results(
+                connection, created_before=created_before
+            )
+
     def latest_prediction_order_no(self, client_id: str) -> str | None:
         with self._connect() as connection:
             return payment_store.latest_prediction_order_no(connection, client_id)

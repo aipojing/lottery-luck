@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 import pytest
@@ -685,6 +686,50 @@ def test_reconcile_settles_a_paid_order_when_notify_never_arrived(client, gatewa
     assert response.status_code == 200
     assert response.json()["settled"] == 1
     assert _status_of(repo, order_no) == ("paid", "2026120822001400000000000002")
+
+
+def _save_result_at(repo, order_no, created_at):
+    assert repo.save_prediction_result(order_no, CLIENT, {"numbers": [1]})
+    with sqlite3.connect(repo.db_path) as connection:
+        connection.execute(
+            "UPDATE prediction_results SET created_at = ? WHERE order_no = ?",
+            (created_at, order_no),
+        )
+
+
+def _cron(client):
+    return client.get(
+        "/api/cron/reconcile-payments",
+        headers={"Authorization": "Bearer cron-test-secret"},
+    )
+
+
+def test_reconcile_prunes_results_older_than_thirty_days(client, repo, monkeypatch):
+    monkeypatch.setenv("CRON_SECRET", "cron-test-secret")
+    old = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat(timespec="seconds")
+    recent = (datetime.now(timezone.utc) - timedelta(days=29)).isoformat(timespec="seconds")
+    _save_result_at(repo, "LL20261101000000aaaaaaaaaaaa", old)
+    _save_result_at(repo, "LL20261110000000bbbbbbbbbbbb", recent)
+
+    response = _cron(client)
+
+    assert response.json()["ok"] is True
+    assert response.json()["pruned_results"] == 1
+    assert repo.get_prediction_result("LL20261101000000aaaaaaaaaaaa") is None
+    assert repo.get_prediction_result("LL20261110000000bbbbbbbbbbbb") is not None
+
+
+def test_reconcile_prunes_results_even_without_payment_configuration(client, repo, monkeypatch):
+    monkeypatch.setenv("CRON_SECRET", "cron-test-secret")
+    monkeypatch.delenv("ALIPAY_PRIVATE_KEY", raising=False)
+    old = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat(timespec="seconds")
+    _save_result_at(repo, "LL20261101000000cccccccccccc", old)
+
+    response = _cron(client)
+
+    assert response.json()["ok"] is False
+    assert response.json()["pruned_results"] == 1
+    assert repo.get_prediction_result("LL20261101000000cccccccccccc") is None
 
 
 def test_reconcile_closes_an_unpaid_order_after_it_expires(client, gateway, repo, monkeypatch):

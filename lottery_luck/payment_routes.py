@@ -263,16 +263,19 @@ def reconcile_payments(
     transport: Annotated[GatewayTransport, Depends(get_alipay_transport)],
     authorization: Annotated[str | None, Header(alias="Authorization")] = None,
 ) -> dict[str, Any]:
-    """通知丢失后的对账。收费开关关闭时只要支付宝配置还在，就继续入账或关闭。"""
+    """通知丢失后的对账。收费开关关闭时只要支付宝配置还在，就继续入账或关闭。
+    顺带清理超过保留期的起盘结果。"""
     if not cron_authorized(authorization):
         raise HTTPException(status_code=401, detail="cron authorization required")
+    now = payments.utc_now()
+    pruned = payments.prune_old_results(repo, now)
     try:
         settings = payments.load_payment_settings()
     except payments.PaymentConfigError as exc:
         LOGGER.error("payment configuration invalid: %s", exc)
-        return {"ok": False, "reason": "payment is not configured"}
-    summary = payments.reconcile_pending_orders(repo, settings, transport, payments.utc_now())
-    return {"ok": True, **summary}
+        return {"ok": False, "reason": "payment is not configured", "pruned_results": pruned}
+    summary = payments.reconcile_pending_orders(repo, settings, transport, now)
+    return {"ok": True, **summary, "pruned_results": pruned}
 
 
 @router.get("/api/admin/payments/orders", dependencies=[Depends(require_admin)])
