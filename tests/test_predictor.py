@@ -1,3 +1,4 @@
+import dataclasses
 import json
 
 import pytest
@@ -603,9 +604,18 @@ def test_daily_fortune_sign_seed_uses_time_place_city_and_draw_date():
         ),
     ]
 
-    for variant in variants:
-        assert _daily_fortune_sign(variant, "2026-06-18", profile, ai_feature) != base
-    assert _daily_fortune_sign(personal, "2026-06-19", profile, ai_feature) != base
+    # 财签只有 8 方位 × 5 时辰 = 40 种组合，单个替换值可能恰好撞车；
+    # 每个字段换几种取值，只要有一种让财签变了，就说明种子用到了这个字段。
+    def changes(make):
+        return any(_daily_fortune_sign(*make(value), profile, ai_feature) != base for value in range(4))
+
+    alternates = ("宁波", "苏州", "温州", "嘉兴")
+    cities = ("北京", "广州", "成都", "西安")
+    hours = ("子", "丑", "寅", "卯")
+    assert changes(lambda i: (dataclasses.replace(variants[0], birth_hour=hours[i]), "2026-06-18"))
+    assert changes(lambda i: (dataclasses.replace(variants[1], birth_place=alternates[i]), "2026-06-18"))
+    assert changes(lambda i: (dataclasses.replace(variants[2], current_city=cities[i]), "2026-06-18"))
+    assert changes(lambda i: (personal, f"2026-06-{19 + i}"))
 
 
 def test_daily_fortune_sign_uses_ai_digit_bias_as_lucky_tails():
@@ -800,3 +810,29 @@ def test_normalize_skips_bad_keys_and_accepts_empty_or_non_mapping_values():
     assert _normalize({"bad": 1, 1: 10, 2: 20}) == {1: 0.0, 2: 100.0}
     assert _normalize({}) == {}
     assert _normalize(None) == {}
+
+
+def test_sales_window_hours_only_cover_full_hours_between_9_and_19():
+    from lottery_luck.predictor import SALES_WINDOW_HOURS
+
+    assert SALES_WINDOW_HOURS == ("巳时", "午时", "未时", "申时", "酉时")
+
+
+@pytest.mark.parametrize("game_key", ["ssq", "3d"])
+def test_lucky_hour_always_falls_inside_ticket_sales_window(game_key):
+    allowed = {"巳时", "午时", "未时", "申时", "酉时"}
+    engine = PredictionEngine(EmptyRepo(), NullAiProvider())
+    seen = set()
+    for index, hour in enumerate(("子", "丑", "午", "亥", "unknown")):
+        for today in ("2026-06-16", "2026-09-01", "2026-12-10", "2027-03-03"):
+            personal = PersonalInput(
+                name=f"测试{index}", birth_date="1990-05-17", birth_hour=hour,
+                birth_place="杭州", current_city="上海",
+            )
+            payload = engine.predict(game_key, personal, today=today)
+            hour_text = payload["daily_fortune_sign"]["lucky_hour"]
+            assert hour_text in allowed
+            assert hour_text in payload["daily_fortune_sign"]["headline"]
+            assert hour_text in payload["master_ritual"]["steps"][2]["value"]
+            seen.add(hour_text)
+    assert len(seen) > 1

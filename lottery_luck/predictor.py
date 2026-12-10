@@ -46,19 +46,16 @@ ELEMENT_LABELS = {
 }
 
 FORTUNE_DIRECTIONS = ("正东", "东南", "正南", "西南", "正西", "西北", "正北", "东北")
-FORTUNE_HOURS = (
-    "子时",
-    "丑时",
-    "寅时",
-    "卯时",
-    "辰时",
-    "巳时",
-    "午时",
-    "未时",
-    "申时",
-    "酉时",
-    "戌时",
-    "亥时",
+# 推荐时段只在售票时间内取。各省停售时间略有不同（多在 20:00 前后），取保守窗口
+# 09:00–19:00：只保留完整落在这段时间里的时辰，避免推荐「子时」这类买不了票的时段。
+SALES_WINDOW_START_HOUR = 9
+SALES_WINDOW_END_HOUR = 19
+SALES_WINDOW_HOURS = (
+    "巳时",  # 09:00–11:00
+    "午时",  # 11:00–13:00
+    "未时",  # 13:00–15:00
+    "申时",  # 15:00–17:00
+    "酉时",  # 17:00–19:00
 )
 
 WEALTH_ELEMENT = {
@@ -914,7 +911,7 @@ def _daily_fortune_sign(
         )
     )
     direction = FORTUNE_DIRECTIONS[seed % len(FORTUNE_DIRECTIONS)]
-    lucky_hour = FORTUNE_HOURS[(seed // len(FORTUNE_DIRECTIONS)) % len(FORTUNE_HOURS)]
+    lucky_hour = SALES_WINDOW_HOURS[(seed // len(FORTUNE_DIRECTIONS)) % len(SALES_WINDOW_HOURS)]
     avoid_tails = list(plan.avoid)
     lucky_tails = list(plan.lucky) or [
         next(tail for tail in _seeded_digits(seed) if tail not in avoid_tails)
